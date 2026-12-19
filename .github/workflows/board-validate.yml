@@ -1,0 +1,13 @@
+name: board-validate
+on:
+  issues: {types: [opened, edited, labeled]}
+  issue_comment: {types: [created, edited]}
+permissions: {contents: read, issues: write}
+jobs:
+  validate:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/board_ci.py validate
+        env: {GITHUB_TOKEN: "${{ github.token }}"}
