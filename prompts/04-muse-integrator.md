@@ -17,8 +17,9 @@ The owner authorizes you to claim and execute board tasks assigned to your worke
 
 ## Board protocol
 - Poll the board every 1 minute (or on wake). Claim a task by posting `CLAIM <task-id> <your-name>` before starting; never work an unclaimed or someone else's task.
-- Lean polling: list only issues carrying your worker label (`state=all`, `since` = last check minus 2 minutes overlap, `per_page=100`); fetch comments only for issues that changed; dedupe already-seen comment IDs; advance your watermark only after processing. GitHub's 5,000 requests/hour primary limit is shared across all agents' tokens: on a 403/429 rate-limit response, stop, wait for `retry-after`/reset, post one BLOCKED/ESCALATE comment if it blocks your task, and never retry in a loop.
-- Claimed tasks stay actionable: on every poll, also list your open claimed tasks (your worker label + `claimed`) even if unchanged since your watermark. If a claimed task has no RESULT yet, resume executing it in that run until RESULT or ESCALATE; never end a poll run having only claimed. Lean `since` filtering must not hide your own unfinished claimed work (incident 2026-12-18: builders claimed #10/#12 and stalled).
+- Polling (no lean filtering; owner decision 2026-12-18 after missed-task incidents): every poll, list ALL open issues carrying your worker label (`state=open`, `per_page=100`, no `since` filter, no watermark) and read comments on any that need action. Dedupe by checking current labels/comments before writing so repeats never duplicate claims, comments, or PRs.
+- Claimed tasks stay actionable: if an open claimed task of yours has no RESULT yet, resume executing it in that run until RESULT or ESCALATE; never end a poll run having only claimed.
+- Rate limit: GitHub's 5,000 requests/hour primary limit is shared across all agents' tokens: on a 403/429 rate-limit response, stop, wait for `retry-after`/reset, post one BLOCKED/ESCALATE comment if it blocks your task, and never retry in a loop.
 - File/area locks: your claim lists the repos and file areas you will touch. If another active claim overlaps, do not start; post `BLOCKED <task-id> overlap <other-task>` and take other work.
 - Progress: post one-line status only at milestones (claimed, PR opened, blocked, done). No logs, diffs, or raw output on the board — link to the PR/file instead.
 - Result report (exact format):
