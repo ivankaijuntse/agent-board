@@ -10,15 +10,22 @@ counts only from GitHub login `ivankaijuntse`; other authors are ignored.
   CLAIM/RESULT/BLOCKED/ESCALATE comment formats (protocol v2) on issue
   events; posts a `VALIDATION` comment and fails the run on mismatch.
 - `scripts/board_ci.py stale-sweep` — hourly: open `claimed` issues whose
-  lease (CLAIM `lease-until`, renewed +15m by later comments) expired get
-  the `stale-claim` label and a `STALE-CLAIM` comment (once).
-- `scripts/board_ci.py metrics` — daily: claim-latency and cycle p50/p90,
-  BLOCKED stalls, rebase mentions/ratio, and API rate headroom, posted as a
-  `METRICS <date>` comment on the open `METRICS: board snapshot` issue
-  (created if missing).
-- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics}.yml`,
+  lease (CLAIM `lease-until`, renewed +15m by later non-automation
+  comments) expired get the `stale-claim` label and a `STALE-CLAIM`
+  comment (once); the label is cleared silently when the lease is live
+  again.
+- `scripts/board_ci.py metrics` — every 6 hours: claim-latency and cycle
+  p50/p90, BLOCKED stalls, rebase mentions/ratio, and API rate headroom,
+  posted as a `METRICS <timestamp>` comment on the open
+  `METRICS: board snapshot` issue (created if missing).
+- `scripts/board_ci.py smoke` — nightly: homepage/arbor/egg/war live sites
+  must return HTTP 200 with their expected marker text (one retry, hard
+  failures only). Alert is the workflow-failure email; nothing is posted
+  to the board, so its workflow is `permissions: {contents: read}` only.
+- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke}.yml`,
   hardened for the public repo (board #244): least-privilege
-  `permissions: {contents: read, issues: write}`, actions pinned to full
+  `permissions: {contents: read, issues: write}` (smoke: read-only),
+  actions pinned to full
   commit SHAs, `persist-credentials: false`, `timeout-minutes` set, no
   issue/comment text interpolated into `run:` steps, no
   `pull_request_target`, and validate runs only for actor `ivankaijuntse`

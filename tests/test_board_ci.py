@@ -18,6 +18,11 @@ class Validate(unittest.TestCase):
             "RESULT #52 | status: done | summary: s | evidence: PR | blockers: none", 52))
         self.assertTrue(b.validate_comment(
             "RESULT #52 | status: blocked | summary: s | evidence: PR | blockers: x", 52))
+    def test_claim_integrator2_and_result_tier_b(self):
+        self.assertEqual([], b.validate_comment(
+            "CLAIM muse-integrator-2 | areas: egg PR #1 | base: abc | lease-until: 2026-12-19T07:39:35Z", 52))
+        self.assertEqual([], b.validate_comment(
+            "RESULT #52 | status: done | summary: s | evidence: PR | blockers: none | tier: B", 52))
     def test_result_wrong_issue(self):
         self.assertTrue(b.validate_comment(
             "RESULT #51 | status: done | summary: s | evidence: PR | blockers: none", 52))
@@ -44,6 +49,24 @@ class Lease(unittest.TestCase):
                          b.lease_expiry(comments))
     def test_no_claim(self):
         self.assertIsNone(b.lease_expiry([{"body": "hi", "created_at": "2026-12-19T07:00:00Z"}]))
+    def test_automation_comments_do_not_renew(self):
+        comments = [
+            {"body": "CLAIM muse-builder-3 | areas: x | base: a | lease-until: 2026-12-19T07:15:00Z",
+             "created_at": "2026-12-19T07:00:00Z"},
+            {"body": "VALIDATION #1 | task packet missing field priority:",
+             "created_at": "2026-12-19T07:14:00Z"},
+            {"body": "STALE-CLAIM #1 | lease expired x | needs: y | resume-when: z",
+             "created_at": "2026-12-19T07:20:00Z"}]
+        self.assertEqual(datetime(2026, 12, 19, 7, 15, tzinfo=timezone.utc),
+                         b.lease_expiry(comments))
+    def test_later_claim_never_shortens(self):
+        comments = [
+            {"body": "CLAIM muse-builder-3 | areas: x | base: a | lease-until: 2026-12-19T08:00:00Z",
+             "created_at": "2026-12-19T07:00:00Z"},
+            {"body": "CLAIM muse-builder-3 | areas: x | base: a | lease-until: 2026-12-19T07:30:00Z",
+             "created_at": "2026-12-19T07:10:00Z"}]
+        self.assertEqual(datetime(2026, 12, 19, 8, 0, tzinfo=timezone.utc),
+                         b.lease_expiry(comments))
 
 class Metrics(unittest.TestCase):
     def test_snapshot(self):
@@ -64,6 +87,35 @@ class Metrics(unittest.TestCase):
         self.assertEqual(4000, m["rate_headroom"]["remaining"])
     def test_percentile_empty(self):
         self.assertIsNone(b.percentile([], 50))
+
+class Smoke(unittest.TestCase):
+    SITES = (("a", "https://a/", "Alpha"), ("b", "https://b/", "Beta"))
+    def run_smoke(self, pages):
+        calls = []
+        def fetch(url):
+            calls.append(url)
+            page = pages[url]
+            if isinstance(page, list):
+                page = page.pop(0)
+            if isinstance(page, Exception):
+                raise page
+            return page
+        return b.smoke(fetch=fetch, sites=self.SITES, pause=lambda s: None), calls
+    def test_ok_and_one_retry_recovers(self):
+        failures, calls = self.run_smoke({
+            "https://a/": (200, "<title>alpha</title>"),
+            "https://b/": [OSError("boom"), (200, "Beta")]})
+        self.assertEqual([], failures)
+        self.assertEqual(3, len(calls))
+    def test_hard_failures_after_retry(self):
+        failures, calls = self.run_smoke({
+            "https://a/": (404, ""),
+            "https://b/": (200, "something else")})
+        self.assertEqual([("a", "HTTP 404"), ("b", "marker missing")], failures)
+        self.assertEqual(4, len(calls))  # exactly one retry each
+    def test_sites_cover_four_live_sites(self):
+        self.assertEqual(["homepage", "arbor", "egg", "war"],
+                         [name for name, _, _ in b.SITES])
 
 class WorkflowHardening(unittest.TestCase):
     # Public repo: workflows must not let issue/comment text reach a shell,
@@ -101,7 +153,9 @@ class WorkflowHardening(unittest.TestCase):
         # would override (and could escalate) the least-privilege default.
         perms = re.findall(r"(?m)^([ \t]*)permissions\s*:(.*)$", text)
         self.assertEqual(1, len(re.findall(r"['\"]?permissions['\"]?\s*:", text)), name)
-        self.assertEqual([("", " {contents: read, issues: write}")], perms, name)
+        allowed = (" {contents: read}" if name == "board-smoke.yml"
+                   else " {contents: read, issues: write}")
+        self.assertEqual([("", allowed)], perms, name)
         self.assertIn("timeout-minutes:", text, name)
         self.assertIn("persist-credentials: false", text, name)
         self.assertNotIn("pull_request_target", text, name)
@@ -122,12 +176,18 @@ class WorkflowHardening(unittest.TestCase):
         # Known workflows must exist; new ones (either extension) are
         # checked below rather than rejected by a fixed count.
         self.assertLessEqual({"board-validate.yml", "board-stale-sweep.yml",
-                              "board-metrics.yml"}, set(wfs))
+                              "board-metrics.yml", "board-smoke.yml"}, set(wfs))
         for name, text in wfs.items():
             self.check_workflow(name, text)
     def test_validate_owner_only(self):
         self.assertIn("if: github.actor == 'ivankaijuntse'",
                       self.workflows()["board-validate.yml"])
+    def test_schedules(self):
+        wfs = self.workflows()
+        self.assertIn('cron: "23 */6 * * *"', wfs["board-metrics.yml"])  # every 6h
+        self.assertIn('cron: "41 9 * * *"', wfs["board-smoke.yml"])      # nightly
+        self.assertIn("scripts/board_ci.py smoke", wfs["board-smoke.yml"])
+        self.assertNotIn("issues: write", wfs["board-smoke.yml"])
     # Synthetic evasions the guards above must reject (advisory #249).
     GOOD = ("permissions: {contents: read, issues: write}\njobs:\n  j:\n"
             "    timeout-minutes: 5\n    steps:\n"

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Agent-board automation: format validators, stale-claim sweep, metrics.
+"""Agent-board automation: format validators, stale-claim sweep, metrics,
+nightly live-site smoke checks.
 
 Stdlib only. Live commands read GITHUB_TOKEN and GITHUB_REPOSITORY from env
-(set by GitHub Actions); pure helpers are unit-tested in tests/.
+(set by GitHub Actions; smoke needs neither); pure helpers are unit-tested
+in tests/.
 """
-import json, os, re, statistics, sys, urllib.request
+import json, os, re, statistics, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 
 WORKERS = ("muse-builder-1", "muse-builder-2", "muse-builder-3",
-           "muse-integrator", "muse-orchestrator")
+           "muse-integrator", "muse-integrator-2", "muse-orchestrator")
 CLAIM_RE = re.compile(r"^CLAIM (\S+) \| areas: .+ \| base: \S+ \| lease-until: (\S+)$")
-RESULT_RE = re.compile(r"^RESULT #(\d+) \| status: (done|failed) \| summary: .+ \| evidence: .+ \| blockers: .+$")
+RESULT_RE = re.compile(r"^RESULT #(\d+) \| status: (done|failed) \| summary: .+ \| evidence: .+ \| blockers: .+?(?: \| tier: B)?$")
 BLOCKED_RE = re.compile(r"^BLOCKED #(\d+) \| reason: .+ \| needs: .+ \| resume-when: .+$")
 ESCALATE_RE = re.compile(r"^ESCALATE #(\d+) \| decision needed: .+ \| options: .+ \| recommendation: .+$")
 PACKET_FIELDS = ("goal:", "repo/area:", "constraints:", "done-when:", "priority:")
@@ -52,15 +54,25 @@ def validate_packet(title, body, labels):
     return [f"task packet missing field {f}" for f in PACKET_FIELDS if f not in text]
 
 
+AUTOMATION_PREFIXES = ("VALIDATION ", "STALE-CLAIM ", "METRICS ")
+
 def lease_expiry(comments):
-    """Latest lease expiry: CLAIM lease, renewed +15m by any later comment."""
+    """Latest lease expiry: CLAIM lease, renewed +15m by any later comment.
+
+    Automation comments (VALIDATION/STALE-CLAIM/METRICS) are not claimant
+    progress and never renew; a later CLAIM never shortens the lease.
+    """
     expiry = None
     for c in comments:
-        m = CLAIM_RE.match((c.get("body") or "").strip().splitlines()[0]
-                           if (c.get("body") or "").strip() else "")
+        line = (c.get("body") or "").strip().splitlines()[0] \
+            if (c.get("body") or "").strip() else ""
+        if line.startswith(AUTOMATION_PREFIXES):
+            continue
+        m = CLAIM_RE.match(line)
         if m:
             try:
-                expiry = parse_time(m.group(2))
+                claimed = parse_time(m.group(2))
+                expiry = max(expiry, claimed) if expiry else claimed
             except ValueError:
                 pass
         elif expiry is not None and c.get("created_at"):
@@ -148,6 +160,10 @@ class API:
         return self.call("POST", f"/repos/{self.repo}/issues/{number}/labels",
                          {"labels": [label]})
 
+    def remove_label(self, number, label):
+        return self.call("DELETE",
+                         f"/repos/{self.repo}/issues/{number}/labels/{label}")
+
 
 def cmd_validate():
     event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
@@ -169,22 +185,25 @@ def cmd_validate():
 
 def cmd_stale_sweep(now=None):
     api, now = API(), now or datetime.now(timezone.utc)
-    swept = []
+    swept, cleared = [], []
     for issue in api.paged(f"/repos/{api.repo}/issues?state=open&labels=claimed"):
         if "pull_request" in issue:
             continue
         labels = [l["name"] for l in issue.get("labels", [])]
-        if "stale-claim" in labels:
-            continue
         comments = api.paged(f"/repos/{api.repo}/issues/{issue['number']}/comments")
         expiry = lease_expiry(comments)
         if expiry and expiry < now:
-            api.add_label(issue["number"], "stale-claim")
-            api.comment(issue["number"],
-                        f"STALE-CLAIM #{issue['number']} | lease expired {expiry.isoformat()} "
-                        f"| needs: claimant resume or release | resume-when: new CLAIM posted")
-            swept.append(issue["number"])
-    print("swept", swept)
+            if "stale-claim" not in labels:
+                api.add_label(issue["number"], "stale-claim")
+                api.comment(issue["number"],
+                            f"STALE-CLAIM #{issue['number']} | lease expired {expiry.isoformat()} "
+                            f"| needs: claimant resume or release | resume-when: new CLAIM posted")
+                swept.append(issue["number"])
+        elif "stale-claim" in labels:
+            # Claimant resumed (lease live again): clear silently, no board noise.
+            api.remove_label(issue["number"], "stale-claim")
+            cleared.append(issue["number"])
+    print("swept", swept, "cleared", cleared)
     return 0
 
 
@@ -198,20 +217,76 @@ def cmd_metrics():
     except Exception:
         rate = None
     snap = metrics(issues, comments, rate)
-    day = datetime.now(timezone.utc).date().isoformat()
-    body = f"METRICS {day} | " + json.dumps(snap, sort_keys=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    body = f"METRICS {stamp} | " + json.dumps(snap, sort_keys=True)
     target = next((i for i in issues if i["title"].startswith("METRICS:")
                    and i["state"] == "open"), None)
     if target is None:
         target = api.call("POST", f"/repos/{api.repo}/issues",
                           {"title": "METRICS: board snapshot",
-                           "body": "Daily metrics snapshots are posted as comments here."})
+                           "body": "Metrics snapshots (every 6 hours) are posted as comments here."})
     api.comment(target["number"], body)
     print(body)
     return 0
 
 
+# Live sites (GitHub Pages). Marker = stable title/body text; a check fails
+# only on unambiguous breakage: non-200, unreachable, or marker gone.
+SITES = (
+    ("homepage", "https://ivankaijuntse.github.io/",
+     "tree-shaped notes app for philosophy"),
+    ("arbor", "https://ivankaijuntse.github.io/arbor/",
+     "Arbor — a tree of thought"),
+    ("egg", "https://ivankaijuntse.github.io/egg/",
+     "Egg — Station Defense"),
+    ("war", "https://ivankaijuntse.github.io/war/",
+     "War — miners, gold, soldiers, castles"),
+)
+
+
+def fetch_site(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "board-smoke"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+def smoke(fetch=fetch_site, sites=SITES, attempts=2, pause=time.sleep):
+    """Return [(name, reason)] hard failures after `attempts` tries each."""
+    failures = []
+    for name, url, marker in sites:
+        reason = None
+        for attempt in range(attempts):
+            if attempt:
+                pause(10)
+            try:
+                status, text = fetch(url)
+            except Exception as e:  # DNS/TLS/timeout: retry, then hard fail
+                reason = f"unreachable: {e.__class__.__name__}"
+                continue
+            if status != 200:
+                reason = f"HTTP {status}"
+            elif marker.lower() not in text.lower():
+                reason = "marker missing"
+            else:
+                reason = None
+                break
+        if reason:
+            failures.append((name, reason))
+    return failures
+
+
+def cmd_smoke():
+    failures = smoke()
+    for name, url, _ in SITES:
+        bad = dict(failures).get(name)
+        print(f"{'FAIL' if bad else 'ok'} {name} {url}" + (f" | {bad}" if bad else ""))
+    return 1 if failures else 0
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     sys.exit({"validate": cmd_validate, "stale-sweep": cmd_stale_sweep,
-              "metrics": cmd_metrics}.get(cmd, lambda: 2)())
+              "metrics": cmd_metrics, "smoke": cmd_smoke}.get(cmd, lambda: 2)())
