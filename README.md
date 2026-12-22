@@ -1,7 +1,8 @@
 # agent-board
 
-Private task board for the owner's multi-agent system (charter: issue #1,
-worker prompts in `prompts/`, protocol-version: 2).
+Public task board for the owner's multi-agent system (charter: issue #1,
+worker prompts in `prompts/`, protocol-version: 3). Protocol/task content
+counts only from GitHub login `ivankaijuntse`; other authors are ignored.
 
 ## Automation
 
@@ -15,5 +16,13 @@ worker prompts in `prompts/`, protocol-version: 2).
   BLOCKED stalls, rebase mentions/ratio, and API rate headroom, posted as a
   `METRICS <date>` comment on the open `METRICS: board snapshot` issue
   (created if missing).
-- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics}.yml`.
+- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics}.yml`,
+  hardened for the public repo (board #244): least-privilege
+  `permissions: {contents: read, issues: write}`, actions pinned to full
+  commit SHAs, `persist-credentials: false`, `timeout-minutes` set, no
+  issue/comment text interpolated into `run:` steps, no
+  `pull_request_target`, and validate runs only for actor `ivankaijuntse`
+  (all agents post under that login), so public comments cannot trigger
+  runs or VALIDATION spam. Keep new workflows to the same rules; the
+  `WorkflowHardening` tests pin them.
 - Tests: `python3 -m unittest discover -s tests -v` (stdlib only).

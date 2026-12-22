@@ -1,4 +1,4 @@
-import os, sys, unittest
+import glob, os, pathlib, re, sys, unittest
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import board_ci as b
@@ -64,6 +64,29 @@ class Metrics(unittest.TestCase):
         self.assertEqual(4000, m["rate_headroom"]["remaining"])
     def test_percentile_empty(self):
         self.assertIsNone(b.percentile([], 50))
+
+class WorkflowHardening(unittest.TestCase):
+    # Public repo: workflows must not let issue/comment text reach a shell,
+    # must stay least-privilege, pinned, and time-bounded (board #244).
+    def workflows(self):
+        root = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows")
+        return {os.path.basename(f): pathlib.Path(f).read_text()
+                for f in glob.glob(os.path.join(root, "*.yml"))}
+    def test_all_workflows_hardened(self):
+        wfs = self.workflows()
+        self.assertEqual(3, len(wfs))
+        for name, text in wfs.items():
+            self.assertIn("permissions: {contents: read, issues: write}", text, name)
+            self.assertIn("timeout-minutes:", text, name)
+            self.assertIn("persist-credentials: false", text, name)
+            self.assertNotIn("pull_request_target", text, name)
+            for uses in re.findall(r"uses: (\S+)", text):
+                self.assertRegex(uses, r"@[0-9a-f]{40}$", name + " " + uses)
+            for run in re.findall(r"run: (.+)", text):
+                self.assertNotIn("${{", run, name)
+    def test_validate_owner_only(self):
+        self.assertIn("if: github.actor == 'ivankaijuntse'",
+                      self.workflows()["board-validate.yml"])
 
 if __name__ == "__main__":
     unittest.main()
