@@ -1,6 +1,6 @@
 name: board-metrics
 on:
-  schedule: [{cron: "23 8 * * *"}]
+  schedule: [{cron: "23 */6 * * *"}]
   workflow_dispatch:
 permissions: {contents: read, issues: write}
 jobs:
