@@ -89,7 +89,11 @@ class WorkflowHardening(unittest.TestCase):
             # at that column end the block.
             indent = len(m.group(1)) + (2 if m.group(2) else 0)
             value, block = m.group(3), []
-            if value in ("", "|", ">", "|-", ">-", "|+", ">+"):
+            # Block-scalar headers: |/> with chomping (+/-) and/or an
+            # indentation digit in either order, plus optional comment
+            # (run: |2, >+2, |- # comment) must still scan the block.
+            if value == "" or re.fullmatch(
+                    r"[|>](?:[+-]?\d?|\d[+-]?)\s*(?:#.*)?", value):
                 for nxt in lines[i + 1:]:
                     if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
                         break
@@ -105,11 +109,20 @@ class WorkflowHardening(unittest.TestCase):
         self.assertIn("timeout-minutes:", text, name)
         self.assertIn("persist-credentials: false", text, name)
         self.assertNotIn("pull_request_target", text, name)
-        for uses in re.findall(r"uses: (\S+)", text):
+        # Quoted/spaced/flow uses keys ("uses":, uses :, {uses: ...})
+        # must not evade the full-SHA pin check.
+        for uses in re.findall(
+                r"(?:^[\s-]*|[{,]\s*)['\"]?uses['\"]?\s*:\s*['\"]?([^\s'\"},#]+)",
+                text, re.M):
             self.assertRegex(uses, r"@[0-9a-f]{40}$", name + " " + uses)
         # No interpolation into a shell, single-line or multiline block.
         for value, block in self.scalars(text, "run"):
             self.assertNotIn("${{", value + "\n" + block, name)
+        # Flow-style steps (- {run: "echo ${{ ... }}"}) evade the
+        # anchored run: scan; reject interpolation on flow run lines.
+        for line in text.splitlines():
+            if re.search(r"[{,]\s*['\"]?run['\"]?\s*:", line):
+                self.assertNotIn("${{", line, name)
         # env: is the one place interpolation is needed; only the token.
         for value, block in self.scalars(text, "env"):
             env = value + "\n" + block
@@ -159,6 +172,49 @@ class WorkflowHardening(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.check_workflow("bad.yml", bad)
         self.check_workflow("good.yml", self.GOOD)  # token env stays allowed
+    def test_block_scalar_header_variants_rejected(self):
+        # Indentation/chomping/comment header variants (advisory #257):
+        # run: |2, >+2, |- # comment, |2-, >-2 must still scan the block.
+        for header in ("|2", ">+2", "|- # comment", "|2-", ">-2",
+                       ">2 # note", "|+9"):
+            bad = self.GOOD.replace(
+                "run: python3 scripts/board_ci.py validate",
+                "run: %s\n          echo ${{ github.event.issue.title }}"
+                % header)
+            with self.assertRaises(AssertionError, msg=header):
+                self.check_workflow("bad.yml", bad)
+            clean = self.GOOD.replace(
+                "run: python3 scripts/board_ci.py validate",
+                "run: %s\n          python3 scripts/board_ci.py validate"
+                % header)
+            self.check_workflow("good.yml", clean)
+    def test_flow_style_run_interpolation_rejected(self):
+        # Flow mapping steps evade the anchored run: scan (advisory #257).
+        for step in ('- {run: "echo ${{ github.event.issue.title }}"}',
+                     "- {name: x, run: 'echo ${{ github.event.issue.title }}'}",
+                     '- {"run": "echo ${{ github.event.issue.title }}"}'):
+            bad = self.GOOD.replace(
+                "- run: python3 scripts/board_ci.py validate", step)
+            with self.assertRaises(AssertionError, msg=step):
+                self.check_workflow("bad.yml", bad)
+        clean = self.GOOD.replace(
+            "- run: python3 scripts/board_ci.py validate",
+            '- {run: "python3 scripts/board_ci.py validate"}')
+        self.check_workflow("good.yml", clean)
+    def test_quoted_spaced_uses_pin_checked(self):
+        # Quoted/spaced/flow uses keys evade the pin check (#257).
+        for uses in ('"uses": actions/checkout@v4',
+                     "'uses': actions/checkout@v4",
+                     "uses : actions/checkout@v4",
+                     "{uses: actions/checkout@v4}"):
+            bad = self.GOOD.replace(
+                "- uses: actions/checkout@" + "a" * 40, "- " + uses)
+            with self.assertRaises(AssertionError, msg=uses):
+                self.check_workflow("bad.yml", bad)
+        pinned = self.GOOD.replace("- uses: actions/checkout@",
+                                   '- "uses" : "actions/checkout@')
+        pinned = pinned.replace("a" * 40 + "\n", "a" * 40 + '"\n')
+        self.check_workflow("good.yml", pinned)
     def test_job_level_permissions_rejected(self):
         bad = self.GOOD.replace("    timeout-minutes: 5",
                                 "    permissions: {contents: write}\n"
