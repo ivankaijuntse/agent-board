@@ -67,26 +67,104 @@ class Metrics(unittest.TestCase):
 
 class WorkflowHardening(unittest.TestCase):
     # Public repo: workflows must not let issue/comment text reach a shell,
-    # must stay least-privilege, pinned, and time-bounded (board #244).
-    def workflows(self):
-        root = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows")
-        return {os.path.basename(f): pathlib.Path(f).read_text()
-                for f in glob.glob(os.path.join(root, "*.yml"))}
+    # must stay least-privilege, pinned, and time-bounded (board #244,
+    # guard gaps from advisory #249).
+    def workflows(self, root=None):
+        root = root or os.path.join(os.path.dirname(__file__), "..",
+                                    ".github", "workflows")
+        # Both extensions: a *.yaml workflow must not evade these checks.
+        files = sorted(glob.glob(os.path.join(root, "*.yml")) +
+                       glob.glob(os.path.join(root, "*.yaml")))
+        return {os.path.basename(f): pathlib.Path(f).read_text() for f in files}
+    def scalars(self, text, key):
+        # Values of `key:` entries, including indented block scalars
+        # (run: | / > and block env:), as (inline_value, block_text).
+        lines, out = text.splitlines(), []
+        for i, line in enumerate(lines):
+            m = re.match(r"^(\s*)(- )?['\"]?" + key + r"['\"]?\s*:\s*(.*?)\s*$", line)
+            if not m:
+                continue
+            # Block content is indented past the key; for "- run:" the key
+            # starts two columns after the dash, so sibling keys (env:)
+            # at that column end the block.
+            indent = len(m.group(1)) + (2 if m.group(2) else 0)
+            value, block = m.group(3), []
+            if value in ("", "|", ">", "|-", ">-", "|+", ">+"):
+                for nxt in lines[i + 1:]:
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                        break
+                    block.append(nxt)
+            out.append((value, "\n".join(block)))
+        return out
+    def check_workflow(self, name, text):
+        # Exactly one permissions:, at top level: a job-level permissions:
+        # would override (and could escalate) the least-privilege default.
+        perms = re.findall(r"(?m)^([ \t]*)permissions\s*:(.*)$", text)
+        self.assertEqual(1, len(re.findall(r"['\"]?permissions['\"]?\s*:", text)), name)
+        self.assertEqual([("", " {contents: read, issues: write}")], perms, name)
+        self.assertIn("timeout-minutes:", text, name)
+        self.assertIn("persist-credentials: false", text, name)
+        self.assertNotIn("pull_request_target", text, name)
+        for uses in re.findall(r"uses: (\S+)", text):
+            self.assertRegex(uses, r"@[0-9a-f]{40}$", name + " " + uses)
+        # No interpolation into a shell, single-line or multiline block.
+        for value, block in self.scalars(text, "run"):
+            self.assertNotIn("${{", value + "\n" + block, name)
+        # env: is the one place interpolation is needed; only the token.
+        for value, block in self.scalars(text, "env"):
+            env = value + "\n" + block
+            exprs = re.findall(r"\$\{\{(.*?)\}\}", env)
+            self.assertEqual(env.count("${{"), len(exprs), name)
+            for expr in exprs:
+                self.assertEqual("github.token", expr.strip(), name)
     def test_all_workflows_hardened(self):
         wfs = self.workflows()
-        self.assertEqual(3, len(wfs))
+        # Known workflows must exist; new ones (either extension) are
+        # checked below rather than rejected by a fixed count.
+        self.assertLessEqual({"board-validate.yml", "board-stale-sweep.yml",
+                              "board-metrics.yml"}, set(wfs))
         for name, text in wfs.items():
-            self.assertIn("permissions: {contents: read, issues: write}", text, name)
-            self.assertIn("timeout-minutes:", text, name)
-            self.assertIn("persist-credentials: false", text, name)
-            self.assertNotIn("pull_request_target", text, name)
-            for uses in re.findall(r"uses: (\S+)", text):
-                self.assertRegex(uses, r"@[0-9a-f]{40}$", name + " " + uses)
-            for run in re.findall(r"run: (.+)", text):
-                self.assertNotIn("${{", run, name)
+            self.check_workflow(name, text)
     def test_validate_owner_only(self):
         self.assertIn("if: github.actor == 'ivankaijuntse'",
                       self.workflows()["board-validate.yml"])
+    # Synthetic evasions the guards above must reject (advisory #249).
+    GOOD = ("permissions: {contents: read, issues: write}\njobs:\n  j:\n"
+            "    timeout-minutes: 5\n    steps:\n"
+            "      - uses: actions/checkout@" + "a" * 40 + "\n"
+            "        with: {persist-credentials: false}\n"
+            "      - run: python3 scripts/board_ci.py validate\n"
+            "        env: {GITHUB_TOKEN: \"${{ github.token }}\"}\n")
+    def test_yaml_extension_included(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "extra.yaml").write_text(self.GOOD)
+            self.assertEqual(["extra.yaml"], list(self.workflows(d)))
+    def test_multiline_run_interpolation_rejected(self):
+        bad = self.GOOD.replace(
+            "run: python3 scripts/board_ci.py validate",
+            "run: |\n          echo ok\n          echo ${{ github.event.issue.title }}")
+        with self.assertRaises(AssertionError):
+            self.check_workflow("bad.yml", bad)
+        # A clean block run followed by sibling env: token stays allowed.
+        clean = self.GOOD.replace(
+            "run: python3 scripts/board_ci.py validate",
+            "run: |\n          echo ok\n          python3 scripts/board_ci.py validate")
+        self.check_workflow("good.yml", clean)
+    def test_env_interpolation_rejected(self):
+        for bad in (self.GOOD.replace("github.token", "github.event.issue.title"),
+                    self.GOOD.replace(
+                        'env: {GITHUB_TOKEN: "${{ github.token }}"}',
+                        "env:\n          TITLE: ${{ github.event.issue.title }}")):
+            with self.assertRaises(AssertionError):
+                self.check_workflow("bad.yml", bad)
+        self.check_workflow("good.yml", self.GOOD)  # token env stays allowed
+    def test_job_level_permissions_rejected(self):
+        bad = self.GOOD.replace("    timeout-minutes: 5",
+                                "    permissions: {contents: write}\n"
+                                "    timeout-minutes: 5")
+        with self.assertRaises(AssertionError):
+            self.check_workflow("bad.yml", bad)
 
 if __name__ == "__main__":
     unittest.main()
