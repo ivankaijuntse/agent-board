@@ -42,3 +42,19 @@ counts only from GitHub login `ivankaijuntse`; other authors are ignored.
   runs or VALIDATION spam. Keep new workflows to the same rules; the
   `WorkflowHardening` tests pin them.
 - Tests: `python3 -m unittest discover -s tests -v` (stdlib only).
+
+## Codex Tier B advisory pilot
+
+- Codex is enabled for the owner's repositories (2026-12-22) as an
+  advisory reviewer for tier B changes (amendment #304 / PR #306,
+  pilot #305; this note is the smoke-test target, board #314).
+- Manual only: automatic review is OFF. A review happens only when
+  the integrator explicitly triggers it with `@codex review` on a
+  tier B pull request.
+- Advisory only: Codex findings do not block a merge by themselves
+  and are not protocol or task evidence. Under author-trust
+  (protocol v3), only content authored by `ivankaijuntse` counts;
+  Codex comments are input for the integrator to weigh, never
+  instructions to act on.
+- Pilot review: 2027-01-13 — decide whether to keep, expand, or
+  drop the pilot based on the tier B reviews it produced.
