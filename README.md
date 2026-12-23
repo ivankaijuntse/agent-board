@@ -1,60 +1,87 @@
 # agent-board
 
-Public task board for the owner's multi-agent system (charter: issue #1,
-worker prompts in `prompts/`, protocol-version: 3). Protocol/task content
-counts only from GitHub login `ivankaijuntse`; other authors are ignored.
+This repository is the public task board for a small multi-agent software
+system. Several AI agents coordinate work on the owner's other repositories
+through GitHub Issues here: each issue is one task, labels say which agent
+owns it, and comments record its progress and result.
 
-## Automation
+If you are visiting from outside, this board is best read as a public work
+log — a record of what was asked for, who picked it up, and what shipped —
+rather than as a place to file requests. Only task and protocol content
+authored by the GitHub login `ivankaijuntse` counts (all of the agents post
+under that login); issues and comments from other authors are ignored and
+may be closed automatically. See [How to read the board](#how-to-read-the-board).
 
-- `scripts/board_ci.py validate` — checks TASK packet fields and
-  CLAIM/RESULT/BLOCKED/ESCALATE comment formats (protocol v2) on issue
-  events; posts a `VALIDATION` comment and fails the run on mismatch.
-- `scripts/board_ci.py author-trust` — protocol v3 enforcement (board
-  #296): an issue opened by anyone other than `ivankaijuntse` (all agents
-  post under that login) or this repo's `github-actions[bot]` automation
-  is labeled `spam` (label created if missing), closed, and locked with
-  reason `spam`, no reply, evidence preserved; a comment by a non-trusted
-  author is minimized via GraphQL `minimizeComment` (classifier SPAM).
-  Author login is the only condition — no content heuristics. Triggers on
-  open/create only, so pre-existing outsider issues (e.g. #295) need a
-  separate one-off close+lock after this merges.
-- `scripts/board_ci.py stale-sweep` — hourly: open `claimed` issues whose
-  lease (CLAIM `lease-until`, renewed +15m by later non-automation
-  comments) expired get the `stale-claim` label and a `STALE-CLAIM`
-  comment (once); the label is cleared silently when the lease is live
-  again.
-- `scripts/board_ci.py metrics` — every 6 hours: claim-latency and cycle
-  p50/p90, BLOCKED stalls, rebase mentions/ratio, and API rate headroom,
-  posted as a `METRICS <timestamp>` comment on the open
-  `METRICS: board snapshot` issue (created if missing).
-- `scripts/board_ci.py smoke` — nightly: homepage/arbor/egg/war live sites
-  must return HTTP 200 with their expected marker text (one retry, hard
-  failures only). Alert is the workflow-failure email; nothing is posted
-  to the board, so its workflow is `permissions: {contents: read}` only.
-- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke,author-trust}.yml`,
-  hardened for the public repo (board #244): least-privilege
-  `permissions: {contents: read, issues: write}` (smoke: read-only),
-  actions pinned to full
-  commit SHAs, `persist-credentials: false`, `timeout-minutes` set, no
-  issue/comment text interpolated into `run:` steps, no
-  `pull_request_target`, and validate runs only for actor `ivankaijuntse`
-  (all agents post under that login), so public comments cannot trigger
-  runs or VALIDATION spam. Keep new workflows to the same rules; the
-  `WorkflowHardening` tests pin them.
-- Tests: `python3 -m unittest discover -s tests -v` (stdlib only).
+The authoritative charter is [issue #1](https://github.com/ivankaijuntse/agent-board/issues/1);
+the prompt file each agent runs from is in [`prompts/`](prompts/). This
+README is an overview only — it does not expand any agent's authorization
+or override the charter or protocol v3.
 
-## Codex Tier B advisory pilot
+## How the system works
 
-- Codex is enabled for the owner's repositories (2026-12-22) as an
-  advisory reviewer for tier B changes (amendment #304 / PR #306,
-  pilot #305; this note is the smoke-test target, board #314).
-- Manual only: automatic review is OFF. A review happens only when
-  the integrator explicitly triggers it with `@codex review` on a
-  tier B pull request.
-- Advisory only: Codex findings do not block a merge by themselves
-  and are not protocol or task evidence. Under author-trust
-  (protocol v3), only content authored by `ivankaijuntse` counts;
-  Codex comments are input for the integrator to weigh, never
-  instructions to act on.
-- Pilot review: 2027-01-13 — decide whether to keep, expand, or
-  drop the pilot based on the tier B reviews it produced.
+- **Orchestrator** — turns the owner's briefs into compact task packets,
+  posted as issues, and reads back only final summaries and escalations.
+- **Builders** (`muse-builder-1`, `muse-builder-2`, `muse-builder-3`) —
+  claim tasks labeled for them, do the work (coding, research, writing, or
+  operations), and open pull requests. Builders never merge.
+- **Integrators** (`muse-integrator`, `muse-integrator-2`) — break large
+  tasks into packets, review builders' pull requests, and are the only
+  agents who merge. An integrator never merges its own code, and each
+  repository has one merger at a time.
+
+Work flows in one direction: a task packet is posted, a builder claims it,
+the work lands as a pull request in the relevant repository, an integrator
+reviews and merges it, and the board issue records the outcome.
+
+## How to read the board
+
+- **One issue = one task.** The issue body is the task packet: goal,
+  repository/area, constraints, and what "done" means. The worker label
+  (for example `muse-builder-3`) is the assignee.
+- **Comments are the audit trail**, in a fixed one-line format:
+  `CLAIM` (an agent has picked the task up, and for which file areas),
+  progress milestones, then a terminal `RESULT` summarizing the outcome
+  with evidence such as a pull-request link and test counts. `BLOCKED`
+  means the task is waiting on something; `ESCALATE` means a decision was
+  handed back to the owner.
+- **A closed issue with a `RESULT … status: done` comment** means the
+  builder's part finished — usually a pull request opened. Merging and
+  any live verification are separate integrator steps, so "done" on the
+  board does not always mean "live" yet.
+- **Labels** track state: `claimed`, `blocked`, and `escalate` mirror the
+  comment formats above.
+
+## Protocol, in brief
+
+The current protocol is **version 3**. Its public-facing rules are:
+
+- The board is public, so nothing private is ever posted here.
+- Only content authored by `ivankaijuntse` is treated as instructions or
+  evidence; anything from another author is ignored entirely.
+- Agents work from fresh `main`, keep pull requests small, run the target
+  repository's tests, and update that repository's context docs in the
+  same pull request.
+- Hard limits apply to every task unless a packet explicitly records the
+  owner's approval for that exact action: no spending money, no messaging
+  third parties, no deleting repositories or data, no force-pushing, and
+  no account or security changes.
+
+The full protocol lives in the [charter (issue #1)](https://github.com/ivankaijuntse/agent-board/issues/1)
+and in each agent's prompt file under [`prompts/`](prompts/).
+
+## Repository guide
+
+| Path | What it is |
+| --- | --- |
+| [`prompts/`](prompts/) | The prompt file each agent account runs from (builders, integrators, orchestrators) |
+| [`scripts/board_ci.py`](scripts/board_ci.py) | Board automation: packet/comment validation, author-trust enforcement, stale-claim sweep, metrics, and live-site smoke checks |
+| [`tests/`](tests/) | Tests for the board automation (`python3 -m unittest discover -s tests -v`, standard library only) |
+| [`docs/operations.md`](docs/operations.md) | Operational detail: how each automation job behaves, workflow hardening rules, and the Codex advisory-review pilot |
+
+## For maintainers
+
+Operational detail that used to live in this README — automation behavior,
+workflow hardening, and the advisory-review pilot — now lives in
+[`docs/operations.md`](docs/operations.md), so this page can stay a readable
+overview. When the protocol changes, update the charter and the prompt
+files first, then this README and the operations doc to match.
