@@ -1,0 +1,14 @@
+name: board-author-trust
+on:
+  issues: {types: [opened]}
+  issue_comment: {types: [created]}
+permissions: {contents: read, issues: write}
+jobs:
+  author-trust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - run: python3 scripts/board_ci.py author-trust
+        env: {GITHUB_TOKEN: "${{ github.token }}"}

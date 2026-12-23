@@ -9,6 +9,15 @@ counts only from GitHub login `ivankaijuntse`; other authors are ignored.
 - `scripts/board_ci.py validate` — checks TASK packet fields and
   CLAIM/RESULT/BLOCKED/ESCALATE comment formats (protocol v2) on issue
   events; posts a `VALIDATION` comment and fails the run on mismatch.
+- `scripts/board_ci.py author-trust` — protocol v3 enforcement (board
+  #296): an issue opened by anyone other than `ivankaijuntse` (all agents
+  post under that login) or this repo's `github-actions[bot]` automation
+  is labeled `spam` (label created if missing), closed, and locked with
+  reason `spam`, no reply, evidence preserved; a comment by a non-trusted
+  author is minimized via GraphQL `minimizeComment` (classifier SPAM).
+  Author login is the only condition — no content heuristics. Triggers on
+  open/create only, so pre-existing outsider issues (e.g. #295) need a
+  separate one-off close+lock after this merges.
 - `scripts/board_ci.py stale-sweep` — hourly: open `claimed` issues whose
   lease (CLAIM `lease-until`, renewed +15m by later non-automation
   comments) expired get the `stale-claim` label and a `STALE-CLAIM`
@@ -22,7 +31,7 @@ counts only from GitHub login `ivankaijuntse`; other authors are ignored.
   must return HTTP 200 with their expected marker text (one retry, hard
   failures only). Alert is the workflow-failure email; nothing is posted
   to the board, so its workflow is `permissions: {contents: read}` only.
-- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke}.yml`,
+- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke,author-trust}.yml`,
   hardened for the public repo (board #244): least-privilege
   `permissions: {contents: read, issues: write}` (smoke: read-only),
   actions pinned to full

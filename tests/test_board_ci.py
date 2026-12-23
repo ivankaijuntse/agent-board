@@ -117,6 +117,36 @@ class Smoke(unittest.TestCase):
         self.assertEqual(["homepage", "arbor", "egg", "war"],
                          [name for name, _, _ in b.SITES])
 
+class AuthorTrust(unittest.TestCase):
+    # Protocol v3 (board #296): author login is the only condition.
+    def issue_event(self, login, action="opened", number=295):
+        return {"action": action,
+                "issue": {"number": number, "user": {"login": login}}}
+    def comment_event(self, login, action="created"):
+        return {"action": action, "issue": {"number": 1},
+                "comment": {"node_id": "IC_x", "user": {"login": login}}}
+    def test_outsider_issue_labeled_closed_locked(self):
+        self.assertEqual([("label", 295, "spam"), ("close", 295),
+                          ("lock", 295)],
+                         b.author_trust_actions(self.issue_event("etse1288")))
+    def test_outsider_comment_minimized(self):
+        self.assertEqual([("minimize", "IC_x")],
+                         b.author_trust_actions(self.comment_event("etse1288")))
+    def test_trusted_authors_never_touched(self):
+        for login in ("ivankaijuntse", "github-actions[bot]"):
+            self.assertEqual([], b.author_trust_actions(
+                self.issue_event(login)), login)
+            self.assertEqual([], b.author_trust_actions(
+                self.comment_event(login)), login)
+    def test_other_actions_and_missing_fields_ignored(self):
+        self.assertEqual([], b.author_trust_actions(
+            self.issue_event("etse1288", action="edited")))
+        self.assertEqual([], b.author_trust_actions(
+            self.comment_event("etse1288", action="edited")))
+        self.assertEqual([], b.author_trust_actions({"action": "opened"}))
+        self.assertEqual([], b.author_trust_actions(
+            {"action": "created", "comment": {"user": {"login": "x"}}}))
+
 class WorkflowHardening(unittest.TestCase):
     # Public repo: workflows must not let issue/comment text reach a shell,
     # must stay least-privilege, pinned, and time-bounded (board #244,
@@ -189,9 +219,18 @@ class WorkflowHardening(unittest.TestCase):
         # Known workflows must exist; new ones (either extension) are
         # checked below rather than rejected by a fixed count.
         self.assertLessEqual({"board-validate.yml", "board-stale-sweep.yml",
-                              "board-metrics.yml", "board-smoke.yml"}, set(wfs))
+                              "board-metrics.yml", "board-smoke.yml",
+                              "board-author-trust.yml"}, set(wfs))
         for name, text in wfs.items():
             self.check_workflow(name, text)
+    def test_author_trust_triggers(self):
+        wf = self.workflows()["board-author-trust.yml"]
+        self.assertIn("issues: {types: [opened]}", wf)
+        self.assertIn("issue_comment: {types: [created]}", wf)
+        self.assertIn("scripts/board_ci.py author-trust", wf)
+        # No actor gate: the script's author check is the invariant, and
+        # it must also see (and spare) owner/bot events.
+        self.assertNotIn("github.actor", wf)
     def test_validate_owner_only(self):
         self.assertIn("if: github.actor == 'ivankaijuntse'",
                       self.workflows()["board-validate.yml"])

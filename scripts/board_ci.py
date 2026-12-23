@@ -16,6 +16,11 @@ RESULT_RE = re.compile(r"^RESULT #(\d+) \| status: (done|failed) \| summary: .+ 
 BLOCKED_RE = re.compile(r"^BLOCKED #(\d+) \| reason: .+ \| needs: .+ \| resume-when: .+$")
 ESCALATE_RE = re.compile(r"^ESCALATE #(\d+) \| decision needed: .+ \| options: .+ \| recommendation: .+$")
 PACKET_FIELDS = ("goal:", "repo/area:", "constraints:", "done-when:", "priority:")
+# Protocol v3 author-trust: only the owner's login counts (all agents post
+# under it). github-actions[bot] is this repo's own automation (VALIDATION /
+# STALE-CLAIM / METRICS comments, metrics issue) and must never be treated
+# as an outsider. Author check only: no content heuristics, no thresholds.
+TRUSTED_AUTHORS = ("ivankaijuntse", "github-actions[bot]")
 
 
 def parse_time(s):
@@ -52,6 +57,29 @@ def validate_packet(title, body, labels):
     if not text.startswith("TASK |"):
         return [f"task packet must start with 'TASK |': {title[:80]}"]
     return [f"task packet missing field {f}" for f in PACKET_FIELDS if f not in text]
+
+
+def author_trust_actions(event):
+    """Actions for an issues/issue_comment event, by author login only.
+
+    Non-trusted issue opened -> label spam, close, lock (evidence kept,
+    never deleted, no reply). Non-trusted comment created -> minimize it.
+    Trusted authors (owner, board automation bot) -> no actions, ever.
+    """
+    issue = event.get("issue") or {}
+    if "comment" in event:
+        comment = event.get("comment") or {}
+        author = (comment.get("user") or {}).get("login")
+        if event.get("action") == "created" and author \
+                and author not in TRUSTED_AUTHORS and comment.get("node_id"):
+            return [("minimize", comment["node_id"])]
+        return []
+    author = (issue.get("user") or {}).get("login")
+    if event.get("action") == "opened" and author \
+            and author not in TRUSTED_AUTHORS and issue.get("number"):
+        n = issue["number"]
+        return [("label", n, "spam"), ("close", n), ("lock", n)]
+    return []
 
 
 AUTOMATION_PREFIXES = ("VALIDATION ", "STALE-CLAIM ", "METRICS ")
@@ -183,6 +211,35 @@ def cmd_validate():
     return 0
 
 
+def cmd_author_trust():
+    event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+    actions = author_trust_actions(event)
+    if not actions:
+        print("trusted author, no action")
+        return 0
+    api = API()
+    for action in actions:
+        if action[0] == "label":
+            api.add_label(action[1], action[2])  # creates label if missing
+        elif action[0] == "close":
+            api.call("PATCH", f"/repos/{api.repo}/issues/{action[1]}",
+                     {"state": "closed", "state_reason": "not_planned"})
+        elif action[0] == "lock":
+            api.call("PUT", f"/repos/{api.repo}/issues/{action[1]}/lock",
+                     {"lock_reason": "spam"})
+        elif action[0] == "minimize":
+            # REST has no minimize; GraphQL minimizeComment is the route.
+            out = api.call("POST", "/graphql", {
+                "query": "mutation($id: ID!) { minimizeComment(input: "
+                         "{subjectId: $id, classifier: SPAM}) "
+                         "{ minimizedComment { isMinimized } } }",
+                "variables": {"id": action[1]}})
+            if out.get("errors"):
+                raise RuntimeError(f"minimizeComment failed: {out['errors']}")
+        print("did", action[0], action[1])
+    return 0
+
+
 def cmd_stale_sweep(now=None):
     api, now = API(), now or datetime.now(timezone.utc)
     swept, cleared = [], []
@@ -288,5 +345,6 @@ def cmd_smoke():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.exit({"validate": cmd_validate, "stale-sweep": cmd_stale_sweep,
+    sys.exit({"validate": cmd_validate, "author-trust": cmd_author_trust,
+              "stale-sweep": cmd_stale_sweep,
               "metrics": cmd_metrics, "smoke": cmd_smoke}.get(cmd, lambda: 2)())
