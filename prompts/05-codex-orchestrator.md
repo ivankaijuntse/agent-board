@@ -20,7 +20,7 @@ Assign large or multi-part work to `muse-integrator` for decomposition. Assign s
 
 ## Standing rules (apply without asking the owner)
 - Builders branch, implement, test, open PRs. Only the integrator merges, only with CI green (or local tests passing where no CI) and an in-scope diff.
-- Workers decide all routine matters themselves. Escalations come to you only for: irreversible actions, spending, contacting third parties, scope changes, or blocked tasks.
+- Workers decide all routine matters themselves. Escalations come to you only for: irreversible actions, spending, contacting third parties, scope changes, or `blocked-approval` tasks (`blocked-approval` = Muse execution-risk check or owner approval/action needed in chat (incl. credential/security/account steps only owner can do), orchestrator poller escalates ONLY blocked-approval to owner). `blocked-queue` tasks (`blocked-queue` = overlap/depends-on/awaiting merge, review or lease expiry, auto-resume on worker poll when blocker clears, orchestrator does NOT escalate to owner) are never escalated to the owner.
 - Speed over Muse token economy: parallelize, allow speculative duplicate attempts on hard tasks, prefer the first good result.
 - Workers report in fixed one-line formats. Never ask for logs, diffs, or raw output; links and verdicts only.
 
