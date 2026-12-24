@@ -48,7 +48,8 @@ reviews and merges it, and the board issue records the outcome.
   builder's part finished — usually a pull request opened. Merging and
   any live verification are separate integrator steps, so "done" on the
   board does not always mean "live" yet.
-- **Labels** track state: `claimed`, `blocked`, and `escalate` mirror the
+- **Labels** track state: `claimed`, `blocked-queue` / `blocked-approval`
+  (matching the `kind:` in a `BLOCKED` comment), and `escalate` mirror the
   comment formats above.
 
 ## Protocol, in brief

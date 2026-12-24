@@ -13,7 +13,7 @@ WORKERS = ("muse-builder-1", "muse-builder-2", "muse-builder-3",
            "muse-integrator", "muse-integrator-2", "muse-orchestrator")
 CLAIM_RE = re.compile(r"^CLAIM (\S+) \| areas: .+ \| base: \S+ \| lease-until: (\S+)$")
 RESULT_RE = re.compile(r"^RESULT #(\d+) \| status: (done|failed) \| summary: .+ \| evidence: .+ \| blockers: .+?(?: \| tier: B)?$")
-BLOCKED_RE = re.compile(r"^BLOCKED #(\d+) \| reason: .+ \| needs: .+ \| resume-when: .+$")
+BLOCKED_RE = re.compile(r"^BLOCKED #(\d+) \| kind: (queue|approval) \| reason: .+ \| needs: .+ \| resume-when: .+$")
 ESCALATE_RE = re.compile(r"^ESCALATE #(\d+) \| decision needed: .+ \| options: .+ \| recommendation: .+$")
 PACKET_FIELDS = ("goal:", "repo/area:", "constraints:", "done-when:", "priority:")
 # Protocol v3 author-trust: only the owner's login counts (all agents post

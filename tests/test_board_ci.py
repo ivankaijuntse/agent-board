@@ -28,7 +28,16 @@ class Validate(unittest.TestCase):
             "RESULT #51 | status: done | summary: s | evidence: PR | blockers: none", 52))
     def test_blocked_escalate(self):
         self.assertEqual([], b.validate_comment(
+            "BLOCKED #52 | kind: queue | reason: r | needs: owner | resume-when: merged", 52))
+        self.assertEqual([], b.validate_comment(
+            "BLOCKED #52 | kind: approval | reason: r | needs: owner | resume-when: approved", 52))
+        # Pre-#504 format (no kind) and unknown kinds are malformed.
+        self.assertTrue(b.validate_comment(
             "BLOCKED #52 | reason: r | needs: owner | resume-when: merged", 52))
+        self.assertTrue(b.validate_comment(
+            "BLOCKED #52 | kind: other | reason: r | needs: owner | resume-when: merged", 52))
+        self.assertTrue(b.validate_comment(
+            "BLOCKED #51 | kind: queue | reason: r | needs: owner | resume-when: merged", 52))
         self.assertEqual([], b.validate_comment(
             "ESCALATE #52 | decision needed: d | options: A/B | recommendation: A", 52))
     def test_plain_comment_ignored(self):
@@ -75,7 +84,7 @@ class Metrics(unittest.TestCase):
         comments = {1: [
             {"body": "CLAIM muse-builder-3 | areas: x | base: a | lease-until: 2026-12-19T07:25:00Z",
              "created_at": "2026-12-19T07:10:00Z"},
-            {"body": "BLOCKED #1 | reason: r | needs: n | resume-when: w",
+            {"body": "BLOCKED #1 | kind: queue | reason: r | needs: n | resume-when: w",
              "created_at": "2026-12-19T07:20:00Z"},
             {"body": "RESULT #1 | status: done | summary: s | evidence: e | blockers: none",
              "created_at": "2026-12-19T08:00:00Z"}]}
