@@ -24,3 +24,19 @@ Generic `blocked` is split into two labels; BLOCKED comments carry the kind and 
 - `blocked-approval` = Muse execution-risk check or owner approval/action needed in chat (incl. credential/security/account steps only owner can do), orchestrator poller escalates ONLY blocked-approval to owner.
 - Rate-limit stop = kind queue unless a credential action is needed. Overlap/depends-on BLOCKED = kind queue.
 - protocol-version stays 3; this split changes no other protocol rule.
+
+## Load balancing (24h usage checks)
+
+Owner dispatch 2026-12-25 (board #547); protocol-version stays 3. Once per
+24h the orchestrator dispatches a read-only `usage check: <worker>` task to
+each builder and integrator, checks its own usage directly, and posts one
+`USAGE SNAPSHOT` comment on the rolling open issue
+`USAGE: latest snapshot (load balancing)` (latest comment = current
+snapshot; no hourly polling). Assignment weighting uses that snapshot only
+within identical roles: builders among builders (idle first, then weekly
+headroom band <50% / 50-79% / >=80% deprioritized), integrators among
+integrators only where partitions allow (second review/QA/non-merge help;
+merge duty stays with the partition owner absent a packet override or the
+never-merge-own-code case). Stale (>36h) or missing data counts as unknown
+and never blocks dispatch. Detail lives in each prompt file's
+"Load balancing" section (fullest in `06-muse-orchestrator.md`).
