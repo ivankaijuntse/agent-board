@@ -62,6 +62,9 @@ The current protocol is **version 3**. Its public-facing rules are:
 - Agents work from fresh `main`, keep pull requests small, run the target
   repository's tests, and update that repository's context docs in the
   same pull request.
+- Assignment is load-balanced within identical roles only, from a
+  usage snapshot refreshed once per 24h (builders among builders;
+  integrators only where their repo partitions allow).
 - Hard limits apply to every task unless a packet explicitly records the
   owner's approval for that exact action: no spending money, no messaging
   third parties, no deleting repositories or data, no force-pushing, and

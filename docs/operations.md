@@ -66,3 +66,19 @@ GitHub login `ivankaijuntse`; other authors are ignored.
   instructions to act on.
 - Pilot review: 2027-01-13 — decide whether to keep, expand, or
   drop the pilot based on the tier B reviews it produced.
+
+## Load balancing (24h usage checks)
+
+Owner dispatch 2026-12-25 (board #547). The orchestrator runs one usage
+batch per 24h on its normal poll (no extra schedule, no hourly polling):
+a read-only `usage check: <worker>` task per builder/integrator plus its
+own check, collected into one `USAGE SNAPSHOT` comment on the rolling
+open issue `USAGE: latest snapshot (load balancing)` (created if missing,
+no worker label, never closed — same pattern as the METRICS snapshot
+issue; snapshot posts when all five RESULTs land or 2h after dispatch,
+with `no-report` naming any missing account). Assignment reads only the
+latest snapshot and weights only within identical roles (builders among
+builders; integrators only where partitions allow, merge duty unmoved by
+load alone); stale (>36h) or missing data is unknown and never blocks
+dispatch. The prompt files' "Load balancing" sections are authoritative;
+this note is the operations summary.
