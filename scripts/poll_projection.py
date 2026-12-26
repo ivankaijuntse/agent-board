@@ -98,6 +98,8 @@ def project(issues, seen, now, fetched_comments=None):
     # the PR URL in its title or body.
     referenced = {}
     for i in tasks:
+        if (i.get("user") or {}).get("login") not in TRUSTED_AUTHORS:
+            continue
         text = (i.get("title") or "") + "\n" + (i.get("body") or "")
         for url in PR_URL_RE.findall(text):
             referenced.setdefault(url, set()).add(i["number"])
@@ -161,6 +163,12 @@ def project(issues, seen, now, fetched_comments=None):
                 "reasons": reasons,
                 **({"result_pr": result_pr} if result_pr else {}),
             })
+
+    # Record PR numbers in seen too, so an open PR is new only once and a
+    # PR that later closes appears in closed_ids like any task.
+    for i in issues:
+        if "pull_request" in i:
+            new_seen[str(i["number"])] = {"pull_request": True}
 
     projection = {
         "generated_at": now.astimezone(timezone.utc).isoformat(),
