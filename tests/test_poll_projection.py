@@ -127,6 +127,25 @@ class Projection(unittest.TestCase):
         self.assertEqual([2], proj["open_ids"])
         self.assertEqual([], proj["actionable"])
 
+    def test_untrusted_issue_body_reference_does_not_suppress(self):
+        i = issue(2, ["muse-builder-1", "claimed"], comments=1)
+        fetched = {2: [comment(f"RESULT #2 | status: done | summary: s "
+                               f"| evidence: {PR} | blockers: none")]}
+        outsider = issue(7, author="outsider", body=f"review {PR}")
+        proj, _ = pp.project([i, outsider], {}, NOW, fetched)
+        self.assertEqual(["result-pr-no-review"], reasons(proj, 2))
+
+    def test_pull_request_new_once_then_closed(self):
+        pr = issue(2, pull_request={"url": "x"})
+        proj, seen = pp.project([pr, issue(3)], {}, NOW)
+        self.assertEqual([2, 3], proj["new_ids"])
+        proj2, seen2 = pp.project([pr, issue(3)], seen, NOW)
+        self.assertEqual([], proj2["new_ids"])
+        self.assertEqual([], proj2["closed_ids"])
+        proj3, _ = pp.project([issue(3)], seen2, NOW)
+        self.assertEqual([2], proj3["closed_ids"])
+        self.assertEqual([], proj3["new_ids"])
+
     def test_untrusted_comment_result_ignored(self):
         i = issue(2, ["muse-builder-1", "claimed"], comments=1)
         fetched = {2: [comment(f"RESULT #2 | status: done | summary: s "
