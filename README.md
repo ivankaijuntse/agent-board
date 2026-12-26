@@ -89,3 +89,9 @@ workflow hardening, and the advisory-review pilot — now lives in
 [`docs/operations.md`](docs/operations.md), so this page can stay a readable
 overview. When the protocol changes, update the charter and the prompt
 files first, then this README and the operations doc to match.
+
+`scripts/poll_projection.py` is the orchestrator's deterministic poll
+projection: a complete open-issue fetch every run (no since/watermark/ETag)
+emitting all open IDs for reconciliation and detail only for actionable
+issues, with comments fetched only when an issue's comment count changed.
+See [`docs/operations.md`](docs/operations.md).
