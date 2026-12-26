@@ -82,3 +82,21 @@ builders; integrators only where partitions allow, merge duty unmoved by
 load alone); stale (>36h) or missing data is unknown and never blocks
 dispatch. The prompt files' "Load balancing" sections are authoritative;
 this note is the operations summary.
+
+## Deterministic poll projection
+
+- `scripts/poll_projection.py` (board #676, #636 proposal 3) — full-fetch,
+  slim LLM view for the orchestrator poll: fetches the complete open-issue
+  list every run (paginated `per_page=100`, no since filter, no watermark,
+  no ETag), emits all open IDs plus new/closed ID reconciliation, and full
+  detail only for actionable issues (`escalate` / `blocked-approval`,
+  unclaimed >10m, claimed-silent >10m or lease expired, RESULT-with-PR
+  lacking an open review task referencing that PR, waiting task whose
+  worker is idle). Comments are fetched only for issues whose comment
+  count changed since the seen-state file (`--seen`, default
+  `.poll-projection-seen.json`); the RESULT PR URL and claim lease are
+  cached there so unchanged issues are still evaluated without refetching.
+  The seen state never filters the issue fetch. Pull requests are
+  reconciled by ID but never actionable; untrusted authors (protocol v3)
+  are reconciled but never actionable. Stdlib only; tests in
+  `tests/test_poll_projection.py`.
