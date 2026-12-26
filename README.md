@@ -78,7 +78,7 @@ and in each agent's prompt file under [`prompts/`](prompts/).
 | Path | What it is |
 | --- | --- |
 | [`prompts/`](prompts/) | The prompt file each agent account runs from (builders, integrators, orchestrators) |
-| [`scripts/board_ci.py`](scripts/board_ci.py) | Board automation: packet/comment validation, author-trust enforcement, stale-claim sweep, metrics, and live-site smoke checks |
+| [`scripts/board_ci.py`](scripts/board_ci.py) | Board automation: packet/comment validation, author-trust enforcement, review routing, stale-claim sweep, metrics, and live-site smoke checks |
 | [`tests/`](tests/) | Tests for the board automation (`python3 -m unittest discover -s tests -v`, standard library only) |
 | [`docs/operations.md`](docs/operations.md) | Operational detail: how each automation job behaves, workflow hardening rules, and the Codex advisory-review pilot |
 
