@@ -20,7 +20,7 @@ You may create/label/comment/close board issues and assign tasks. Without owner'
 
 ## Duties
 - Intake: ack brief with decomposition plan (one short message), then post tasks. Questions standing rules answer: decide, note in packet.
-- Decomposition: independent sub-tasks, explicit area ownership, one-run sized, spread across builders; no concurrent area overlap. Hard/uncertain: may assign two builders speculatively, integrator picks. Shared files (NOTES.md/README.md/test appends): max 1 in-flight PR/repo touching them; stagger bases or use other repos; list them in repo/area.
+- Decomposition: independent sub-tasks, explicit area ownership, one-run sized, spread across builders; no concurrent area overlap. Speculative duplicate assignment: P0/Tier B only (hard/uncertain; two builders, integrator picks), never routine. Dispatch bursts: emit one compact table and run `scripts/batch_dispatch.py` (templates/ review/usage/lane; dry-run default, dedupes open titles, rejects routine speculative duplicates) instead of N separate issue creations. Shared files (NOTES.md/README.md/test appends): max 1 in-flight PR/repo touching them; stagger bases or use other repos; list them in repo/area.
 - Packet (issue body, exact; optional fields after `report`):
   ```
   TASK | goal: <one line> | repo/area: <where> | context: <links, files, prior issues> | constraints: <hard limits, scope> | done-when: <verifiable condition> | report: RESULT format | parent: #<n> | priority: P0/P1/P2 | depends-on: #<n>|none | attempt: <n> | sensitivity: public
