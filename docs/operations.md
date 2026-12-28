@@ -107,7 +107,9 @@ this note is the operations summary.
   list through the custom GitHub API connector helper
   (auto-detected: `gh.py GET <path>` or `github_api.py request GET
   <path>`, whichever the account has; `--helper` overrides;
-  `{"status", "data"}` JSON, paginated `per_page=100`, no
+  `{"status", "data"}` or `{"status", "headers", "body"}` JSON
+  (both helper envelopes accepted, board #728), paginated
+  `per_page=100`, no
   since/watermark/ETag), projects with `poll_projection.project()`,
   fetches exactly the `comments_needed` comment lists and re-projects
   before returning, and adds `mine` (slim list for the account's

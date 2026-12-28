@@ -17,8 +17,9 @@ def issue(n, labels=(), comments=0, **kw):
 class FakeRunner:
     """Stands in for subprocess.run of the connector helper."""
 
-    def __init__(self, pages):
+    def __init__(self, pages, envelope="data"):
         self.pages = pages  # path substring -> data (or (status, data))
+        self.envelope = envelope  # payload key: "data" or "body" (#728)
         self.calls = []
 
     def __call__(self, argv, capture_output=True, text=True):
@@ -28,8 +29,11 @@ class FakeRunner:
             if key in path:
                 status, data = value if isinstance(value, tuple) \
                     else (200, value)
+                payload = {"status": status, self.envelope: data}
+                if self.envelope == "body":
+                    payload["headers"] = {}
                 return type("P", (), {
-                    "stdout": json.dumps({"status": status, "data": data}),
+                    "stdout": json.dumps(payload),
                     "stderr": "", "returncode": 0})()
         raise AssertionError(f"unexpected helper path {path}")
 
@@ -77,6 +81,37 @@ class Poll(unittest.TestCase):
         with self.assertRaises(bp.RawFallback) as ctx:
             bp.poll("helper", "o/r", "muse-builder-1", {}, NOW, runner)
         self.assertIn("403", ctx.exception.raw)
+
+    def test_body_envelope_poll(self):
+        # muse-integrator-2's github_api.py prints
+        # {"status","headers","body"} (board #728).
+        issues = [issue(2, ["muse-integrator-2"], comments=0),
+                  issue(3, ["muse-builder-1"], comments=0)]
+        runner = FakeRunner({"/issues?state=open": issues},
+                            envelope="body")
+        proj, _ = bp.poll("/x/bin/github_api.py", "o/r",
+                          "muse-integrator-2", {}, NOW, runner)
+        self.assertEqual(proj["open_count"], len(proj["open_ids"]))
+        self.assertEqual([2], [m["number"] for m in proj["mine"]])
+        self.assertTrue(all(m["number"] in proj["open_ids"]
+                            for m in proj["mine"]))
+
+    def test_body_envelope_non_200_raw_fallback_unchanged(self):
+        runner = FakeRunner({"/issues?state=open": (403, {"message": "x"})},
+                            envelope="body")
+        with self.assertRaises(bp.RawFallback) as ctx:
+            bp.poll("helper", "o/r", "muse-builder-1", {}, NOW, runner)
+        self.assertEqual(
+            {"status": 403, "body": {"message": "x"}, "headers": {}},
+            json.loads(ctx.exception.raw))
+
+    def test_envelope_without_data_or_body_raw_fallback(self):
+        def runner(argv, capture_output=True, text=True):
+            return type("P", (), {
+                "stdout": json.dumps({"status": 200}),
+                "stderr": "", "returncode": 0})()
+        with self.assertRaises(bp.RawFallback):
+            bp.poll("helper", "o/r", "muse-builder-1", {}, NOW, runner)
 
     def test_raw_fallback_on_unparseable(self):
         def runner(argv, capture_output=True, text=True):
