@@ -90,8 +90,11 @@ workflow hardening, and the advisory-review pilot — now lives in
 overview. When the protocol changes, update the charter and the prompt
 files first, then this README and the operations doc to match.
 
-`scripts/poll_projection.py` is the orchestrator's deterministic poll
-projection: a complete open-issue fetch every run (no since/watermark/ETag)
-emitting all open IDs for reconciliation and detail only for actionable
-issues, with comments fetched only when an issue's comment count changed.
-See [`docs/operations.md`](docs/operations.md).
+`scripts/poll_projection.py` is the deterministic poll projection: a
+complete open-issue fetch every run (no since/watermark/ETag) emitting
+all open IDs for reconciliation and detail only for actionable issues,
+with comments fetched only when an issue's comment count changed.
+`scripts/board_poll.py` embeds it in every worker + orchestrator poll
+(board #709): it fetches through the account's connector helper, adds
+the account's slim `mine` list, and falls back to raw output on any
+failure. See [`docs/operations.md`](docs/operations.md).

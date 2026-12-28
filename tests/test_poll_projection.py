@@ -154,6 +154,18 @@ class Projection(unittest.TestCase):
         proj, _ = pp.project([i], {}, NOW, fetched)
         self.assertEqual([], proj["actionable"])
 
+    def test_comments_needed_not_advanced_in_seen(self):
+        # Board #709: a changed count with no comments supplied must be
+        # reported as needed and must not advance the seen count, so the
+        # caller fetches and re-projects instead of caching stale facts.
+        i = issue(2, ["muse-builder-1", "claimed"], comments=2)
+        proj, seen = pp.project([i], {"2": {"comments": 1}}, NOW)
+        self.assertEqual([2], proj["comments_needed"])
+        self.assertEqual(1, seen["2"]["comments"])
+        proj2, seen2 = pp.project([i], seen, NOW, {2: []})
+        self.assertEqual([], proj2["comments_needed"])
+        self.assertEqual(2, seen2["2"]["comments"])
+
 
 class Fetch(unittest.TestCase):
     def test_comments_only_on_changed_count(self):

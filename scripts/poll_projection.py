@@ -117,6 +117,14 @@ def project(issues, seen, now, fetched_comments=None):
             waiting_by.setdefault(w, []).append(i["number"])
     idle_workers = sorted(w for w in waiting_by if w not in claimed_by)
 
+    # Issues whose comment count changed but whose comments were not
+    # supplied: the caller must fetch exactly these and re-project
+    # before acting (scripts/board_poll.py does this loop). Their seen
+    # entry is NOT advanced, so a later run still refetches them
+    # instead of caching a count with stale RESULT/lease facts.
+    comments_needed = [n for n in changed_comment_issues(tasks, seen)
+                       if n not in fetched_comments]
+
     actionable, new_seen = [], {}
     for i in sorted(tasks, key=lambda x: x["number"]):
         n = i["number"]
@@ -124,7 +132,8 @@ def project(issues, seen, now, fetched_comments=None):
         cached = dict(seen.get(str(n)) or {})
         if n in fetched_comments:
             cached.update(summarize_comments(fetched_comments[n]))
-        cached["comments"] = i.get("comments", 0)
+        if n not in comments_needed:
+            cached["comments"] = i.get("comments", 0)
         new_seen[str(n)] = cached
 
         if (i.get("user") or {}).get("login") not in TRUSTED_AUTHORS:
@@ -179,6 +188,7 @@ def project(issues, seen, now, fetched_comments=None):
         "idle_workers": idle_workers,
         "waiting_by_worker": {w: sorted(v) for w, v in sorted(waiting_by.items())},
         "comments_fetched": sorted(fetched_comments),
+        "comments_needed": comments_needed,
         "actionable": actionable,
     }
     return projection, new_seen
