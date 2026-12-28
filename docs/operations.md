@@ -26,6 +26,27 @@ GitHub login `ivankaijuntse`; other authors are ignored.
   Author login is the only condition — no content heuristics. Triggers on
   open/create only, so pre-existing outsider issues (e.g. #295) need a
   separate one-off close+lock after this merges.
+- `scripts/board_ci.py review-route` — on a builder's `RESULT … status:
+  done` comment whose evidence links a PR (board #677, proposal #636-4):
+  auto-creates the review task for the partition integrator
+  (`muse-integrator`: arbor, agent-board, trellis, chronic-disease-index;
+  `muse-integrator-2`: egg, war, homepage, starforge-rng; unknown repos
+  route to `muse-integrator` rather than dropping the review), and for
+  `tier: B` results an advisory second-review task for the other
+  integrator. Dedupe is by PR URL against open review tasks only (the
+  auto-route marker in the task body, or a manually created
+  integrator-labeled review task linking/naming the PR), so a fix-round
+  RESULT after the first review closed routes a fresh re-review, and a
+  manually created (packet-override) review task is always respected.
+  Integrator/orchestrator RESULTs never route, outsider comments never
+  route (author-trust), and runs are serialized by a workflow
+  concurrency group so the dedupe check cannot race. The created tasks
+  are authored by `github-actions[bot]` (trusted automation, like
+  METRICS/VALIDATION); judgment — decomposition, overlap, escalation,
+  reassignment — stays with the orchestrator, which may reassign or
+  close an auto-created task. Usage-snapshot aggregation was left with
+  the orchestrator: it needs batch completeness/2h timing and the
+  orchestrator's own usage, which is not on the board.
 - `scripts/board_ci.py stale-sweep` — hourly: open `claimed` issues whose
   lease (CLAIM `lease-until`, renewed +15m by later non-automation
   comments) expired get the `stale-claim` label and a `STALE-CLAIM`
@@ -39,7 +60,7 @@ GitHub login `ivankaijuntse`; other authors are ignored.
   must return HTTP 200 with their expected marker text (one retry, hard
   failures only). Alert is the workflow-failure email; nothing is posted
   to the board, so its workflow is `permissions: {contents: read}` only.
-- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke,author-trust}.yml`,
+- Workflows: `.github/workflows/board-{validate,stale-sweep,metrics,smoke,author-trust,review-route}.yml`,
   hardened for the public repo (board #244): least-privilege
   `permissions: {contents: read, issues: write}` (smoke: read-only),
   actions pinned to full

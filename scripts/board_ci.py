@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Agent-board automation: format validators, stale-claim sweep, metrics,
-nightly live-site smoke checks.
+"""Agent-board automation: format validators, review routing, stale-claim
+sweep, metrics, nightly live-site smoke checks.
 
 Stdlib only. Live commands read GITHUB_TOKEN and GITHUB_REPOSITORY from env
 (set by GitHub Actions; smoke needs neither); pure helpers are unit-tested
@@ -80,6 +80,156 @@ def author_trust_actions(event):
         n = issue["number"]
         return [("label", n, "spam"), ("close", n), ("lock", n)]
     return []
+
+
+# Review routing (board #677, proposal #636-4): deterministic routing off
+# the orchestrator. A builder RESULT done whose evidence links a PR gets a
+# review task for the partition integrator; Tier B also gets an advisory
+# second-review task for the other integrator. Judgment (decomposition,
+# overlap, escalation, reassignment) stays with the orchestrator: an
+# existing open review task for the PR is always respected, never
+# duplicated, and auto-created tasks carry a marker so they can be
+# reassigned or closed by hand. Dedupe is against OPEN review tasks only,
+# so a fix-round RESULT for the same PR after the first review closed
+# routes a fresh re-review instead of being swallowed.
+BUILDERS = ("muse-builder-1", "muse-builder-2", "muse-builder-3")
+INTEGRATORS = ("muse-integrator", "muse-integrator-2")
+# Repo partition (prompts 04/06/07, packet overrides): integrator merges
+# arbor + agent-board (+ trellis, chronic-disease-index in practice);
+# integrator-2 merges egg + homepage (+ war, starforge-rng in practice).
+# Unknown repos route to muse-integrator rather than dropping the review;
+# the orchestrator reassigns if the partition says otherwise.
+PARTITION = {
+    "arbor": "muse-integrator", "agent-board": "muse-integrator",
+    "trellis": "muse-integrator", "chronic-disease-index": "muse-integrator",
+    "egg": "muse-integrator-2", "war": "muse-integrator-2",
+    "ivankaijuntse.github.io": "muse-integrator-2",
+    "starforge-rng": "muse-integrator-2",
+}
+PR_URL_RE = re.compile(
+    r"https://github\.com/ivankaijuntse/([A-Za-z0-9_.-]+)/pull/(\d+)")
+
+
+def parse_result_prs(body, issue_number, labels):
+    """PRs to route from a comment, or [] if it is not a builder RESULT.
+
+    Only a terminal RESULT done on a builder-labeled issue counts, so an
+    integrator's own review RESULT (which also links the PR) never routes
+    a review of itself. PR URLs are read from the evidence segment only.
+    Returns [(repo, pr_number, url, tier_b)] deduped in order.
+    """
+    if not any(l in BUILDERS for l in labels):
+        return []
+    line = (body or "").strip().splitlines()[0] if (body or "").strip() else ""
+    m = RESULT_RE.match(line)
+    if not m or int(m.group(1)) != issue_number or m.group(2) != "done":
+        return []
+    evidence = line.split("| evidence:", 1)[1] if "| evidence:" in line else ""
+    tier_b = line.endswith("| tier: B")
+    out, seen = [], set()
+    for repo, num in PR_URL_RE.findall(evidence):
+        url = f"https://github.com/ivankaijuntse/{repo}/pull/{num}"
+        if url not in seen:
+            seen.add(url)
+            out.append((repo, int(num), url, tier_b))
+    return out
+
+
+def _is_second_review(issue):
+    return "second review" in (issue.get("title") or "").lower()
+
+
+def existing_review(issues, repo, pr_number, url, role, source_number):
+    """Open review task already covering this PR+role, or None.
+
+    Matches the auto-route marker, or a manually created task labeled for
+    an integrator whose title/body links the PR (or names repo + PR # in
+    a review title). Second-review tasks never satisfy the primary role
+    and vice versa.
+    """
+    marker = f"auto-review-route: {url} | role: {role}"
+    title_ref = re.compile(rf"\b{re.escape(repo)}\b.*\bPR #{pr_number}\b", re.I)
+    for issue in issues:
+        if "pull_request" in issue or issue.get("state") != "open":
+            continue
+        if issue.get("number") == source_number:
+            continue
+        title, body = issue.get("title") or "", issue.get("body") or ""
+        if marker in body:
+            return issue
+        if _is_second_review(issue) != (role == "second"):
+            continue
+        labels = [l["name"] if isinstance(l, dict) else l
+                  for l in issue.get("labels", [])]
+        if not any(l in INTEGRATORS for l in labels):
+            continue
+        if url in title or url in body:
+            return issue
+        if "review" in title.lower() and title_ref.search(title):
+            return issue
+    return None
+
+
+def review_task(source, repo, pr_number, url, tier_b, role):
+    """(title, body, labels) for an auto-created review task packet."""
+    primary = PARTITION.get(repo, "muse-integrator")
+    other = INTEGRATORS[1] if primary == INTEGRATORS[0] else INTEGRATORS[0]
+    assignee = primary if role == "primary" else other
+    m = re.search(r"\| priority: (P\d+)", source.get("body") or "")
+    priority = m.group(1) if m else "P1"
+    tier = "Tier B " if tier_b else ""
+    if role == "primary":
+        title = f"review: {repo} PR #{pr_number} (board #{source['number']})"
+        goal = (f"{tier}review + merge {repo} PR #{pr_number} "
+                f"(board #{source['number']} RESULT done) or request "
+                f"changes with reasons")
+        constraints = ("partition owner merges, one PR at a time per repo; "
+                       "if the PR is already merged/closed, RESULT done "
+                       "noting that; orchestrator may reassign")
+        if tier_b:
+            constraints += ("; Tier B: advisory second review auto-routed "
+                            f"to {other}, disposition P0/P1 before merge")
+        done = "PR merged or changes requested with exact defects"
+    else:
+        title = (f"second review: {repo} PR #{pr_number} "
+                 f"(board #{source['number']}, Tier B)")
+        goal = (f"Tier B advisory second review of {repo} PR #{pr_number} "
+                f"(board #{source['number']} RESULT done, tier: B)")
+        constraints = (f"advisory only, {primary} merges; disposition "
+                       "P0/P1 findings on this issue; orchestrator may "
+                       "reassign to an idle builder")
+        done = "second-review findings posted or clean verdict recorded"
+    body = (f"TASK | goal: {goal} | repo/area: ivankaijuntse/{repo} "
+            f"PR #{pr_number} {url} | context: auto-routed from board "
+            f"#{source['number']} RESULT done (board #677); source packet "
+            f"and RESULT carry the detail | constraints: {constraints} | "
+            f"done-when: {done} | report: RESULT format | "
+            f"priority: {priority} | attempt: 1 | parent: "
+            f"#{source['number']} | sensitivity: public\n"
+            f"auto-review-route: {url} | role: {role} | "
+            f"source: #{source['number']}")
+    return title, body, [assignee]
+
+
+def plan_review_route(event, open_issues):
+    """Review tasks to create for an issue_comment event: [(title, body,
+    labels)]. Pure: caller fetches open issues and creates the tasks."""
+    issue = event.get("issue") or {}
+    comment = event.get("comment") or {}
+    if event.get("action") != "created":
+        return []
+    if (comment.get("user") or {}).get("login") != "ivankaijuntse":
+        return []  # author-trust: only the owner's login counts
+    labels = [l["name"] if isinstance(l, dict) else l
+              for l in issue.get("labels", [])]
+    plan = []
+    for repo, num, url, tier_b in parse_result_prs(
+            comment.get("body"), issue.get("number"), labels):
+        for role in ("primary", "second") if tier_b else ("primary",):
+            if existing_review(open_issues, repo, num, url, role,
+                               issue.get("number")) is None:
+                plan.append(review_task(issue, repo, num, url, tier_b, role))
+    return plan
 
 
 AUTOMATION_PREFIXES = ("VALIDATION ", "STALE-CLAIM ", "METRICS ")
@@ -240,6 +390,23 @@ def cmd_author_trust():
     return 0
 
 
+def cmd_review_route():
+    event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+    issue, comment = event.get("issue") or {}, event.get("comment") or {}
+    labels = [l["name"] for l in issue.get("labels", [])]
+    if not parse_result_prs(comment.get("body"), issue.get("number"), labels):
+        print("no builder RESULT PR to route")
+        return 0
+    api = API()
+    open_issues = api.paged(f"/repos/{api.repo}/issues?state=open")
+    for title, body, task_labels in plan_review_route(event, open_issues):
+        created = api.call("POST", f"/repos/{api.repo}/issues",
+                           {"title": title, "body": body,
+                            "labels": task_labels})
+        print("created", created.get("number"), title)
+    return 0
+
+
 def cmd_stale_sweep(now=None):
     api, now = API(), now or datetime.now(timezone.utc)
     swept, cleared = [], []
@@ -346,5 +513,5 @@ def cmd_smoke():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     sys.exit({"validate": cmd_validate, "author-trust": cmd_author_trust,
-              "stale-sweep": cmd_stale_sweep,
+              "review-route": cmd_review_route, "stale-sweep": cmd_stale_sweep,
               "metrics": cmd_metrics, "smoke": cmd_smoke}.get(cmd, lambda: 2)())

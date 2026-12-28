@@ -156,6 +156,115 @@ class AuthorTrust(unittest.TestCase):
         self.assertEqual([], b.author_trust_actions(
             {"action": "created", "comment": {"user": {"login": "x"}}}))
 
+class ReviewRoute(unittest.TestCase):
+    # Board #677 (#636-4): builder RESULT done + PR link auto-creates the
+    # partition integrator's review task; Tier B adds a second review.
+    def event(self, body, labels=("muse-builder-3",), number=677,
+              login="ivankaijuntse", action="created", issue_body=""):
+        return {"action": action,
+                "issue": {"number": number, "body": issue_body,
+                          "labels": [{"name": l} for l in labels]},
+                "comment": {"body": body, "user": {"login": login}}}
+    def result(self, url="https://github.com/ivankaijuntse/arbor/pull/9",
+               number=677, tier=""):
+        return (f"RESULT #{number} | status: done | summary: s | "
+                f"evidence: {url} CI green | blockers: none{tier}")
+    def test_primary_partition_both_integrators(self):
+        plan = b.plan_review_route(self.event(self.result()), [])
+        self.assertEqual(1, len(plan))
+        title, body, labels = plan[0]
+        self.assertEqual(["muse-integrator"], labels)  # arbor partition
+        self.assertEqual("review: arbor PR #9 (board #677)", title)
+        self.assertEqual([], b.validate_packet(title, body, labels))
+        self.assertIn("auto-review-route: "
+                      "https://github.com/ivankaijuntse/arbor/pull/9 "
+                      "| role: primary", body)
+        egg = b.plan_review_route(self.event(self.result(
+            "https://github.com/ivankaijuntse/egg/pull/3")), [])
+        self.assertEqual(["muse-integrator-2"], egg[0][2])
+        unknown = b.plan_review_route(self.event(self.result(
+            "https://github.com/ivankaijuntse/newrepo/pull/1")), [])
+        self.assertEqual(["muse-integrator"], unknown[0][2])  # never drop
+    def test_tier_b_adds_second_review_other_integrator(self):
+        plan = b.plan_review_route(
+            self.event(self.result(tier=" | tier: B")), [])
+        self.assertEqual(2, len(plan))
+        self.assertEqual(["muse-integrator"], plan[0][2])
+        self.assertEqual(["muse-integrator-2"], plan[1][2])
+        self.assertTrue(plan[1][0].startswith("second review: arbor PR #9"))
+        self.assertEqual([], b.validate_packet(*plan[1][:2], plan[1][2]))
+    def test_no_route_cases(self):
+        cases = [
+            # Integrator's own review RESULT must not route itself.
+            self.event(self.result(), labels=("muse-integrator",)),
+            self.event(self.result(), labels=("muse-orchestrator",)),
+            self.event(self.result().replace("done", "failed")),
+            self.event("RESULT #677 | status: done | summary: s | "
+                       "evidence: no PR here | blockers: none"),
+            # PR link only in summary, not evidence: not routed.
+            self.event("RESULT #677 | status: done | summary: follows "
+                       "https://github.com/ivankaijuntse/arbor/pull/9 | "
+                       "evidence: notes | blockers: none"),
+            # Other owner's PR, wrong issue, outsider author, edit event.
+            self.event(self.result("https://github.com/other/arbor/pull/9")),
+            self.event(self.result(number=676)),
+            self.event(self.result(), login="etse1288"),
+            self.event(self.result(), action="edited"),
+            self.event("CLAIM muse-builder-3 | areas: x | base: a | "
+                       "lease-until: 2026-12-26T23:09:00Z"),
+        ]
+        for ev in cases:
+            self.assertEqual([], b.plan_review_route(ev, []), ev)
+    def test_dedupe_open_manual_and_auto(self):
+        url = "https://github.com/ivankaijuntse/arbor/pull/9"
+        manual = {"number": 700, "state": "open",
+                  "title": "review: arbor PR #9 (board #677)",
+                  "body": f"TASK | goal: review {url}",
+                  "labels": [{"name": "muse-integrator"}]}
+        self.assertEqual([], b.plan_review_route(
+            self.event(self.result()), [manual]))
+        # Title-only reference (no URL in body) also dedupes.
+        title_only = dict(manual, body="TASK | goal: review it")
+        self.assertEqual([], b.plan_review_route(
+            self.event(self.result()), [title_only]))
+        # Closed review does not block a fix-round re-review.
+        closed = dict(manual, state="closed")
+        self.assertEqual(1, len(b.plan_review_route(
+            self.event(self.result()), [closed])))
+        # A builder fix task linking the PR is not a review task.
+        fix = dict(manual, title="fix: arbor PR #9 defects",
+                   labels=[{"name": "muse-builder-1"}])
+        self.assertEqual(1, len(b.plan_review_route(
+            self.event(self.result()), [fix])))
+    def test_dedupe_roles_do_not_cross_satisfy(self):
+        url = "https://github.com/ivankaijuntse/arbor/pull/9"
+        second = {"number": 701, "state": "open",
+                  "title": "second review: arbor PR #9 (board #677, Tier B)",
+                  "body": f"auto-review-route: {url} | role: second",
+                  "labels": [{"name": "muse-integrator-2"}]}
+        plan = b.plan_review_route(
+            self.event(self.result(tier=" | tier: B")), [second])
+        self.assertEqual(1, len(plan))  # primary still created
+        self.assertTrue(plan[0][0].startswith("review:"))
+        primary = dict(second, number=702, title="review: arbor PR #9",
+                       body=f"auto-review-route: {url} | role: primary",
+                       labels=[{"name": "muse-integrator"}])
+        plan = b.plan_review_route(
+            self.event(self.result(tier=" | tier: B")), [primary])
+        self.assertEqual(1, len(plan))  # second still created
+        self.assertTrue(plan[0][0].startswith("second review:"))
+    def test_priority_inherited_and_multiple_prs(self):
+        ev = self.event(
+            "RESULT #677 | status: done | summary: s | evidence: "
+            "https://github.com/ivankaijuntse/egg/pull/3 and "
+            "https://github.com/ivankaijuntse/egg/pull/3 plus "
+            "https://github.com/ivankaijuntse/war/pull/4 | blockers: none",
+            issue_body="TASK | goal: g | priority: P0")
+        plan = b.plan_review_route(ev, [])
+        self.assertEqual(2, len(plan))  # duplicate URL deduped
+        self.assertIn("| priority: P0 |", plan[0][1])
+        self.assertEqual(["muse-integrator-2"], plan[1][2])  # war partition
+
 class WorkflowHardening(unittest.TestCase):
     # Public repo: workflows must not let issue/comment text reach a shell,
     # must stay least-privilege, pinned, and time-bounded (board #244,
@@ -229,7 +338,8 @@ class WorkflowHardening(unittest.TestCase):
         # checked below rather than rejected by a fixed count.
         self.assertLessEqual({"board-validate.yml", "board-stale-sweep.yml",
                               "board-metrics.yml", "board-smoke.yml",
-                              "board-author-trust.yml"}, set(wfs))
+                              "board-author-trust.yml",
+                              "board-review-route.yml"}, set(wfs))
         for name, text in wfs.items():
             self.check_workflow(name, text)
     def test_author_trust_triggers(self):
@@ -243,6 +353,13 @@ class WorkflowHardening(unittest.TestCase):
     def test_validate_owner_only(self):
         self.assertIn("if: github.actor == 'ivankaijuntse'",
                       self.workflows()["board-validate.yml"])
+    def test_review_route_triggers(self):
+        wf = self.workflows()["board-review-route.yml"]
+        self.assertIn("issue_comment: {types: [created]}", wf)
+        self.assertIn("if: github.actor == 'ivankaijuntse'", wf)
+        self.assertIn("scripts/board_ci.py review-route", wf)
+        # Serialized runs: dedupe check cannot race a second RESULT.
+        self.assertIn("concurrency: board-review-route", wf)
     def test_schedules(self):
         wfs = self.workflows()
         self.assertIn('cron: "23 */6 * * *"', wfs["board-metrics.yml"])  # every 6h
