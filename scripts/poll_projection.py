@@ -77,10 +77,24 @@ def summarize_comments(comments):
 
 
 def changed_comment_issues(issues, seen):
-    """Numbers whose comment count differs from the seen state."""
-    return [i["number"] for i in issues
-            if (seen.get(str(i["number"])) or {}).get("comments")
-            != i.get("comments", 0)]
+    """Numbers whose comment count differs from the seen state.
+
+    A brand-new zero-comment issue is excluded: it has no RESULT/lease
+    facts to fetch, and fetching it would cost one helper call per new
+    issue on a fresh seen state. A count that dropped TO zero from a
+    positive seen count is still included, so stale cached facts are
+    cleared by the (empty) refetch.
+    """
+    out = []
+    for i in issues:
+        count = i.get("comments", 0)
+        prev = (seen.get(str(i["number"])) or {}).get("comments")
+        if prev == count:
+            continue
+        if count == 0 and prev is None:
+            continue
+        out.append(i["number"])
+    return out
 
 
 def project(issues, seen, now, fetched_comments=None):

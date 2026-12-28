@@ -105,7 +105,9 @@ this note is the operations summary.
   per-account poll entry point for all workers + the orchestrator.
   Workers have no raw `GITHUB_TOKEN`, so it fetches the complete open
   list through the custom GitHub API connector helper
-  (`{"status", "data"}` JSON, paginated `per_page=100`, no
+  (auto-detected: `gh.py GET <path>` or `github_api.py request GET
+  <path>`, whichever the account has; `--helper` overrides;
+  `{"status", "data"}` JSON, paginated `per_page=100`, no
   since/watermark/ETag), projects with `poll_projection.project()`,
   fetches exactly the `comments_needed` comment lists and re-projects
   before returning, and adds `mine` (slim list for the account's

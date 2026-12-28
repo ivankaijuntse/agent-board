@@ -22,7 +22,7 @@ class FakeRunner:
         self.calls = []
 
     def __call__(self, argv, capture_output=True, text=True):
-        path = argv[3]
+        path = argv[-1]
         self.calls.append(path)
         for key, value in self.pages.items():
             if key in path:
@@ -91,8 +91,13 @@ class Poll(unittest.TestCase):
         calls = []
 
         def runner(argv, capture_output=True, text=True):
-            calls.append(argv[3])
-            data = page1 if "page=1" in argv[3] else page2
+            calls.append(argv[-1])
+            # Parse page exactly: "page=1" is a substring of
+            # "per_page=100", which made this fake loop forever
+            # (board #711 review).
+            from urllib.parse import parse_qs, urlparse
+            page = parse_qs(urlparse(argv[-1]).query)["page"][0]
+            data = page1 if page == "1" else page2
             return type("P", (), {
                 "stdout": json.dumps({"status": 200, "data": data}),
                 "stderr": "", "returncode": 0})()
@@ -100,6 +105,31 @@ class Poll(unittest.TestCase):
         out = bp.paged("helper", "/repos/o/r/issues?state=open", runner)
         self.assertEqual(102, len(out))
         self.assertEqual(2, len(calls))
+
+
+class HelperShape(unittest.TestCase):
+    def test_argv_pinned_both_shapes(self):
+        self.assertEqual(
+            ["python3", "/x/bin/gh.py", "GET", "/p"],
+            bp.helper_argv("/x/bin/gh.py", "/p"))
+        self.assertEqual(
+            ["python3", "/x/bin/github_api.py", "request", "GET", "/p"],
+            bp.helper_argv("/x/bin/github_api.py", "/p"))
+
+    def test_github_api_helper_poll(self):
+        issues = [issue(8, ["muse-integrator"])]
+        runner = FakeRunner({"/issues?state=open": issues})
+        proj, _ = bp.poll("/x/bin/github_api.py", "o/r",
+                          "muse-integrator", {}, NOW, runner)
+        self.assertEqual([8], [m["number"] for m in proj["mine"]])
+
+    def test_resolve_helper_explicit_and_default(self):
+        self.assertEqual("/x/bin/github_api.py",
+                         bp.resolve_helper("/x/bin/github_api.py"))
+        # Default resolves to an existing candidate or the documented
+        # default path (raw fallback then surfaces a missing helper).
+        self.assertTrue(bp.resolve_helper(None).endswith(
+            ("gh.py", "github_api.py")))
 
 
 if __name__ == "__main__":

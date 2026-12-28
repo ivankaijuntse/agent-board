@@ -32,13 +32,45 @@ rule (stop, BLOCKED kind: queue, never retry in a loop).
 Stdlib only. The seen-state file is per-account bookkeeping (comment
 counts + cached RESULT/lease facts); it never filters the fetch.
 """
-import argparse, json, os, subprocess, sys
+import argparse, glob, json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import poll_projection as pp
 
 DEFAULT_HELPER = os.path.expanduser(
     "~/workspace/custom-connectors/custom.github-api/bin/gh.py")
+
+# Accounts differ in helper shape (board #711 review): some have
+# gh.py invoked as `gh.py GET <path>`, others github_api.py invoked
+# as `github_api.py request GET <path>`. Both print {"status","data"}.
+# Auto-detect by basename for an explicit --helper, and by existence
+# (custom.github-api first, then any custom connector) by default, so
+# the prompt invocation without --helper works on every account.
+HELPER_CANDIDATES = (
+    "~/workspace/custom-connectors/custom.github-api/bin/gh.py",
+    "~/workspace/custom-connectors/custom.github-api/bin/github_api.py",
+    "~/workspace/custom-connectors/*/bin/github_api.py",
+    "~/workspace/custom-connectors/*/bin/gh.py",
+)
+
+
+def helper_argv(helper, path):
+    """Argv for one helper GET, pinned by helper basename."""
+    if os.path.basename(helper) == "github_api.py":
+        return ["python3", helper, "request", "GET", path]
+    return ["python3", helper, "GET", path]
+
+
+def resolve_helper(helper=None):
+    """Explicit helper wins; otherwise first existing candidate.
+    Falls back to DEFAULT_HELPER (missing -> raw fallback surfaces)."""
+    if helper:
+        return os.path.expanduser(helper)
+    for cand in HELPER_CANDIDATES:
+        for hit in sorted(glob.glob(os.path.expanduser(cand))):
+            if os.path.isfile(hit):
+                return hit
+    return DEFAULT_HELPER
 
 
 class RawFallback(Exception):
@@ -50,7 +82,7 @@ class RawFallback(Exception):
 
 
 def helper_get(helper, path, runner=subprocess.run):
-    proc = runner(["python3", helper, "GET", path],
+    proc = runner(helper_argv(resolve_helper(helper), path),
                   capture_output=True, text=True)
     raw = proc.stdout or ""
     try:
@@ -121,8 +153,11 @@ def main(argv=None):
     p.add_argument("--worker", help="this account's worker label "
                    "(e.g. muse-builder-1; orchestrator label: orchestrator)")
     p.add_argument("--repo", default="ivankaijuntse/agent-board")
-    p.add_argument("--helper", default=DEFAULT_HELPER,
-                   help="custom GitHub API connector helper (gh.py)")
+    p.add_argument("--helper", default=None,
+                   help="custom GitHub API connector helper; default "
+                        "auto-detects gh.py (GET) vs github_api.py "
+                        "(request GET) under ~/workspace/"
+                        "custom-connectors/")
     p.add_argument("--seen", default=".poll-projection-seen.json",
                    help="per-account seen-state JSON (outside the repo "
                         "checkout; never committed)")
