@@ -5,7 +5,9 @@ Board #709 (pilot rollout, #162 review): embed the #676 deterministic
 projection (scripts/poll_projection.py) in every worker + orchestrator
 poll. Workers have no raw GITHUB_TOKEN in their environment -- their
 authenticated route is the custom GitHub API connector helper, which
-prints {"status": ..., "data": ...}. This wrapper is the bridge:
+prints {"status": ..., "data": ...} on some accounts and
+{"status": ..., "headers": ..., "body": ...} on others (board #728);
+both envelope keys are accepted. This wrapper is the bridge:
 
 1. Fetch the COMPLETE open-issue list through the helper (paginated
    per_page=100, no since filter, no watermark, no ETag).
@@ -42,7 +44,9 @@ DEFAULT_HELPER = os.path.expanduser(
 
 # Accounts differ in helper shape (board #711 review): some have
 # gh.py invoked as `gh.py GET <path>`, others github_api.py invoked
-# as `github_api.py request GET <path>`. Both print {"status","data"}.
+# as `github_api.py request GET <path>`. Envelope payload key differs
+# by account too: {"status","data"} vs {"status","headers","body"}
+# (muse-integrator-2, board #728) -- helper_get accepts either.
 # Auto-detect by basename for an explicit --helper, and by existence
 # (custom.github-api first, then any custom connector) by default, so
 # the prompt invocation without --helper works on every account.
@@ -88,7 +92,10 @@ def helper_get(helper, path, runner=subprocess.run):
     try:
         payload = json.loads(raw)
         assert payload["status"] == 200
-        return payload["data"]
+        # Accept both helper envelopes: {"status","data"} and
+        # {"status","headers","body"} (board #728). A payload with
+        # neither key raises KeyError -> raw fallback below.
+        return payload["data"] if "data" in payload else payload["body"]
     except Exception:
         raise RawFallback(raw if raw.strip() else
                           json.dumps({"raw_fallback": True,
