@@ -154,12 +154,30 @@ class Projection(unittest.TestCase):
         proj, _ = pp.project([i], {}, NOW, fetched)
         self.assertEqual([], proj["actionable"])
 
+    def test_comments_needed_not_advanced_in_seen(self):
+        # Board #709: a changed count with no comments supplied must be
+        # reported as needed and must not advance the seen count, so the
+        # caller fetches and re-projects instead of caching stale facts.
+        i = issue(2, ["muse-builder-1", "claimed"], comments=2)
+        proj, seen = pp.project([i], {"2": {"comments": 1}}, NOW)
+        self.assertEqual([2], proj["comments_needed"])
+        self.assertEqual(1, seen["2"]["comments"])
+        proj2, seen2 = pp.project([i], seen, NOW, {2: []})
+        self.assertEqual([], proj2["comments_needed"])
+        self.assertEqual(2, seen2["2"]["comments"])
+
 
 class Fetch(unittest.TestCase):
     def test_comments_only_on_changed_count(self):
         issues = [issue(2, comments=3), issue(3, comments=1), issue(4)]
         seen = {"2": {"comments": 3}, "3": {"comments": 0}}
-        self.assertEqual([3, 4], pp.changed_comment_issues(issues, seen))
+        # Issue 4 is brand-new with zero comments: no facts to fetch,
+        # so it is not comments_needed (board #711 review).
+        self.assertEqual([3], pp.changed_comment_issues(issues, seen))
+        # But a count dropping to zero must refetch to clear stale
+        # cached RESULT/lease facts.
+        self.assertEqual([4], pp.changed_comment_issues(
+            [issue(4)], {"4": {"comments": 2}}))
 
     def test_full_pagination_no_since(self):
         calls = []

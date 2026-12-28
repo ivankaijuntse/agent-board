@@ -40,3 +40,19 @@ merge duty stays with the partition owner absent a packet override or the
 never-merge-own-code case). Stale (>36h) or missing data counts as unknown
 and never blocks dispatch. Detail lives in each prompt file's
 "Load balancing" section (fullest in `06-muse-orchestrator.md`).
+
+## Poll projection rollout (board #709)
+
+Pilot #162 review (2026-12-27) found the projection cut poll payload
+~92% but adoption was incomplete because the scheduled poll prompts
+still listed raw issues. Rollout: every worker + orchestrator prompt
+(01/02/03/04/06/07; 05 Codex does not poll) now starts each poll with
+`scripts/board_poll.py --worker <label> --seen <per-account path>`,
+which fetches the complete open list through the account's custom
+GitHub API connector helper (paginated, no since/watermark/ETag),
+projects it with `scripts/poll_projection.py` (#676), loops on
+`comments_needed`, and emits all open IDs + new/closed reconciliation
++ actionable detail + the account's slim `mine` list. Raw fallback on
+any failure/mismatch: raw full-list poll that run, never an empty
+board. Detail lives in each prompt file's "Poll projection rollout"
+section; protocol-version stays 3 and no authorization expands.

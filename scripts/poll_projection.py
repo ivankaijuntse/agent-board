@@ -77,10 +77,24 @@ def summarize_comments(comments):
 
 
 def changed_comment_issues(issues, seen):
-    """Numbers whose comment count differs from the seen state."""
-    return [i["number"] for i in issues
-            if (seen.get(str(i["number"])) or {}).get("comments")
-            != i.get("comments", 0)]
+    """Numbers whose comment count differs from the seen state.
+
+    A brand-new zero-comment issue is excluded: it has no RESULT/lease
+    facts to fetch, and fetching it would cost one helper call per new
+    issue on a fresh seen state. A count that dropped TO zero from a
+    positive seen count is still included, so stale cached facts are
+    cleared by the (empty) refetch.
+    """
+    out = []
+    for i in issues:
+        count = i.get("comments", 0)
+        prev = (seen.get(str(i["number"])) or {}).get("comments")
+        if prev == count:
+            continue
+        if count == 0 and prev is None:
+            continue
+        out.append(i["number"])
+    return out
 
 
 def project(issues, seen, now, fetched_comments=None):
@@ -117,6 +131,14 @@ def project(issues, seen, now, fetched_comments=None):
             waiting_by.setdefault(w, []).append(i["number"])
     idle_workers = sorted(w for w in waiting_by if w not in claimed_by)
 
+    # Issues whose comment count changed but whose comments were not
+    # supplied: the caller must fetch exactly these and re-project
+    # before acting (scripts/board_poll.py does this loop). Their seen
+    # entry is NOT advanced, so a later run still refetches them
+    # instead of caching a count with stale RESULT/lease facts.
+    comments_needed = [n for n in changed_comment_issues(tasks, seen)
+                       if n not in fetched_comments]
+
     actionable, new_seen = [], {}
     for i in sorted(tasks, key=lambda x: x["number"]):
         n = i["number"]
@@ -124,7 +146,8 @@ def project(issues, seen, now, fetched_comments=None):
         cached = dict(seen.get(str(n)) or {})
         if n in fetched_comments:
             cached.update(summarize_comments(fetched_comments[n]))
-        cached["comments"] = i.get("comments", 0)
+        if n not in comments_needed:
+            cached["comments"] = i.get("comments", 0)
         new_seen[str(n)] = cached
 
         if (i.get("user") or {}).get("login") not in TRUSTED_AUTHORS:
@@ -179,6 +202,7 @@ def project(issues, seen, now, fetched_comments=None):
         "idle_workers": idle_workers,
         "waiting_by_worker": {w: sorted(v) for w, v in sorted(waiting_by.items())},
         "comments_fetched": sorted(fetched_comments),
+        "comments_needed": comments_needed,
         "actionable": actionable,
     }
     return projection, new_seen

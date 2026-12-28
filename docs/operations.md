@@ -100,3 +100,23 @@ this note is the operations summary.
   reconciled by ID but never actionable; untrusted authors (protocol v3)
   are reconciled but never actionable. Stdlib only; tests in
   `tests/test_poll_projection.py`.
+
+- `scripts/board_poll.py` (board #709, pilot #162 rollout) — the
+  per-account poll entry point for all workers + the orchestrator.
+  Workers have no raw `GITHUB_TOKEN`, so it fetches the complete open
+  list through the custom GitHub API connector helper
+  (auto-detected: `gh.py GET <path>` or `github_api.py request GET
+  <path>`, whichever the account has; `--helper` overrides;
+  `{"status", "data"}` JSON, paginated `per_page=100`, no
+  since/watermark/ETag), projects with `poll_projection.project()`,
+  fetches exactly the `comments_needed` comment lists and re-projects
+  before returning, and adds `mine` (slim list for the account's
+  worker label, asserted a subset of `open_ids`) so claimed-resume and
+  fresh tasks are never hidden by the >10m actionable thresholds.
+  The seen entry for a `comments_needed` issue is not advanced until
+  its comments are supplied. Any helper failure prints the raw helper
+  output unchanged and exits 1 (raw fallback: the caller raw-polls
+  that run; a failure never reads as an empty board; no retries, so
+  403/429 surfaces to the caller's rate-limit rule). Seen state is
+  per-account, outside the checkout, never committed. Tests in
+  `tests/test_board_poll.py` + `tests/test_poll_projection.py`.
